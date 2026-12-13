@@ -358,7 +358,7 @@ export async function syncTelegramAccount(db, account) {
 export async function uploadToTelegram(
   db,
   account,
-  { tempFilePath, fileName, channelId = null }
+  { tempFilePath, fileName, channelId = null, onProgress = null }
 ) {
   const client = await getTelegramClient(db, account);
   const targetChannelId =
@@ -371,6 +371,8 @@ export async function uploadToTelegram(
     file: tempFilePath,
     forceDocument: true,
     caption: fileName,
+    workers: 4,
+    progressCallback: onProgress ? (p) => onProgress(Math.round(Number(p || 0) * 100)) : undefined,
     attributes: [new Api.DocumentAttributeFilename({ fileName })],
   });
 

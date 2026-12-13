@@ -24,6 +24,7 @@ export function DesktopSyncView({
   const [driveLetter, setDriveLetter] = useState(syncStatus?.driveLetter || 'U:');
   const [intervalSec, setIntervalSec] = useState(syncStatus?.intervalSec || 6);
   const [autoMount, setAutoMount] = useState(Boolean(syncStatus?.autoMount));
+  const [autoStart, setAutoStart] = useState(Boolean(syncStatus?.autoStart));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -32,6 +33,7 @@ export function DesktopSyncView({
       setDriveLetter(syncStatus.driveLetter || 'U:');
       setIntervalSec(syncStatus.intervalSec || 6);
       setAutoMount(Boolean(syncStatus.autoMount));
+      setAutoStart(Boolean(syncStatus.autoStart));
     }
   }, [syncStatus]);
 
@@ -44,6 +46,7 @@ export function DesktopSyncView({
         driveLetter,
         intervalSec: Number(intervalSec),
         autoMount,
+        autoStart,
       });
     } finally {
       setSaving(false);
@@ -182,7 +185,7 @@ export function DesktopSyncView({
             </div>
           </div>
 
-          <div className="row-gap">
+          <div className="form-group" style={{ gap: 6 }}>
             <label className="checkbox-row" style={{ marginTop: 0 }}>
               <input
                 type="checkbox"
@@ -190,6 +193,16 @@ export function DesktopSyncView({
                 onChange={(e) => setAutoMount(e.target.checked)}
               />
               <span>Auto-mount {driveLetter}\ in This PC whenever UniDrive starts</span>
+            </label>
+            <label className="checkbox-row" style={{ marginTop: 0 }}>
+              <input
+                type="checkbox"
+                checked={autoStart}
+                onChange={(e) => setAutoStart(e.target.checked)}
+              />
+              <span>
+                Start UniDrive automatically on Windows login (resumes pending uploads after reboot)
+              </span>
             </label>
           </div>
 

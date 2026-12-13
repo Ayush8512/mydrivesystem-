@@ -11,6 +11,7 @@ import {
   getPoolSummary,
   selectTargetAccount,
 } from '../server/allocator.js';
+import { UploadQueueManager } from '../server/uploadQueue.js';
 import { removeLocalSimDir } from '../server/providers/localSim.js';
 
 const testDbPath = path.join(os.tmpdir(), `unidrive-test-${Date.now()}.db`);
@@ -50,6 +51,7 @@ test.before(async () => {
 
 test.after(async () => {
   app?.locals?.syncEngine?.stop();
+  app?.locals?.uploadQueue?.stop();
   for (const id of createdNodeIds) {
     removeLocalSimDir(id);
   }
@@ -429,4 +431,70 @@ test('Cloud backup and recovery endpoints validate active cloud providers', asyn
     headers: authHeaders(adminCookie),
   });
   assert.equal(recoverRes.status, 400);
+});
+
+test('Async background upload queue processes uploads and resumes interrupted jobs on restart', async () => {
+  const form = new FormData();
+  form.append('file', new Blob(['queued-content-1'], { type: 'text/plain' }), 'queued1.txt');
+  const qRes = await fetch(`${baseUrl}/api/drive/upload?async=true`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+    body: form,
+  });
+  assert.equal(qRes.status, 202);
+  const { job } = await qRes.json();
+  assert.ok(job.id);
+
+  // Poll briefly for background worker to finish
+  let finalJob = null;
+  for (let i = 0; i < 30; i++) {
+    const list = await (
+      await fetch(`${baseUrl}/api/drive/queue`, { headers: authHeaders(adminCookie) })
+    ).json();
+    finalJob = list.jobs.find((j) => j.id === job.id);
+    if (finalJob?.status === 'done') break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(finalJob?.status, 'done');
+  assert.ok(finalJob?.file_id);
+
+  // Simulate an interrupted upload job left in 'uploading' state before PC shutdown
+  const adminRow = await db.get("SELECT id FROM users WHERE email = 'admin@example.com'");
+  const stagedPath = path.join(os.tmpdir(), `unidrive-resume-${Date.now()}.upload`);
+  fs.writeFileSync(stagedPath, 'resumed-after-reboot');
+  const resumeJobId = 'resume-job-1';
+  const now = new Date().toISOString();
+
+  await db.run(
+    `INSERT INTO upload_jobs (id, user_id, folder_id, file_name, mime_type, size, sha256, local_temp_path, target_provider, status, progress, created_at, updated_at)
+     VALUES (?, ?, NULL, 'resumed.txt', 'text/plain', 20, 'abc', ?, 'auto', 'uploading', 30, ?, ?)`,
+    [resumeJobId, adminRow.id, stagedPath, now, now]
+  );
+
+  // New UploadQueueManager startup should reset 'uploading' -> 'queued' and finish it
+  const restartedQueue = new UploadQueueManager(db);
+  await restartedQueue.start();
+  let resumedJob = null;
+  for (let i = 0; i < 30; i++) {
+    resumedJob = await db.get('SELECT * FROM upload_jobs WHERE id = ?', [resumeJobId]);
+    if (resumedJob?.status === 'done') break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  restartedQueue.stop();
+  assert.equal(resumedJob?.status, 'done');
+  assert.equal(fs.existsSync(stagedPath), false);
+
+  // Clean up test files & queue history
+  await fetch(`${baseUrl}/api/drive/files/${finalJob.file_id}?permanent=true`, {
+    method: 'DELETE',
+    headers: authHeaders(adminCookie),
+  });
+  await fetch(`${baseUrl}/api/drive/files/${resumedJob.file_id}?permanent=true`, {
+    method: 'DELETE',
+    headers: authHeaders(adminCookie),
+  });
+  await fetch(`${baseUrl}/api/drive/queue`, {
+    method: 'DELETE',
+    headers: authHeaders(adminCookie),
+  });
 });

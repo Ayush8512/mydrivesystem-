@@ -122,9 +122,14 @@ export const api = {
       };
       xhr.onabort = () => reject(new Error('Upload cancelled'));
       xhr.onerror = () => reject(new Error('Network error during upload'));
-      xhr.open('POST', '/api/drive/upload');
+      xhr.open('POST', '/api/drive/upload?async=true');
       xhr.send(formData);
     }),
+
+  getUploadQueue: () => request('/api/drive/queue'),
+  retryUploadJob: (id) => request(`/api/drive/queue/${id}/retry`, { method: 'POST' }),
+  cancelUploadJob: (id) => request(`/api/drive/queue/${id}`, { method: 'DELETE' }),
+  clearUploadQueue: () => request('/api/drive/queue', { method: 'DELETE' }),
 
   getSyncStatus: () => request('/api/sync/status'),
   saveSyncSettings: (payload) =>

@@ -182,12 +182,33 @@ const SCHEMA_SQL = `
     sha256 TEXT,
     updated_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS upload_jobs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    folder_id TEXT,
+    relative_path TEXT,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size BIGINT NOT NULL,
+    sha256 TEXT,
+    local_temp_path TEXT,
+    target_provider TEXT NOT NULL DEFAULT 'auto',
+    status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'uploading', 'done', 'failed', 'cancelled')),
+    progress INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    account_email TEXT,
+    file_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `;
 
 const INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
   CREATE INDEX IF NOT EXISTS idx_folders_user ON folders(user_id);
   CREATE INDEX IF NOT EXISTS idx_files_user ON files(user_id);
+  CREATE INDEX IF NOT EXISTS idx_upload_jobs_user ON upload_jobs(user_id);
 `;
 
 export async function createDb({ customPath = DB_PATH, databaseUrl = process.env.DATABASE_URL } = {}) {
@@ -298,6 +319,7 @@ export async function getSyncSettings(db) {
   return {
     enabled: map.sync_enabled === 'true',
     autoMount: map.sync_auto_mount === 'true',
+    autoStart: map.sync_auto_start === 'true',
     folderPath: map.sync_folder_path || DEFAULT_SYNC_DIR,
     driveLetter: map.sync_drive_letter || 'U:',
     intervalSec: Math.max(3, Number(map.sync_interval_sec || 6)),
@@ -316,6 +338,9 @@ export async function saveSyncSettings(db, updates) {
   }
   if (typeof updates.autoMount === 'boolean') {
     await db.run(upsertSql, ['sync_auto_mount', String(updates.autoMount)]);
+  }
+  if (typeof updates.autoStart === 'boolean') {
+    await db.run(upsertSql, ['sync_auto_start', String(updates.autoStart)]);
   }
   if (typeof updates.folderPath === 'string' && updates.folderPath.trim() !== '') {
     await db.run(upsertSql, ['sync_folder_path', updates.folderPath.trim()]);

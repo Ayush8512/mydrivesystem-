@@ -27,6 +27,9 @@ async function startBackend() {
   // Store SQLite DB, .master.key, and sync state inside user's AppData when packaged
   process.env.UNIDRIVE_ROOT_DIR = APP_ROOT;
   process.env.UNIDRIVE_DATA_DIR = path.join(app.getPath('userData'), 'data');
+  if (app.isPackaged) {
+    process.env.UNIDRIVE_EXE_PATH = process.execPath;
+  }
 
   const appModuleUrl = pathToFileURL(path.join(APP_ROOT, 'server', 'app.js')).href;
   const { createApp } = await import(appModuleUrl);
@@ -48,12 +51,14 @@ async function startBackend() {
 }
 
 function createWindow() {
+  const startHidden = process.argv.includes('--hidden');
   const iconPath = path.join(APP_ROOT, 'build', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 820,
     minWidth: 920,
     minHeight: 620,
+    show: !startHidden,
     title: 'UniDrive — Unified Google Drive Pool',
     icon: iconPath,
     autoHideMenuBar: true,
@@ -154,6 +159,7 @@ app.whenReady().then(async () => {
 app.on('before-quit', async () => {
   isQuitting = true;
   expressApp?.locals?.syncEngine?.stop();
+  expressApp?.locals?.uploadQueue?.stop();
   if (httpServer) {
     httpServer.close();
   }

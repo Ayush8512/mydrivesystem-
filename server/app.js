@@ -7,6 +7,7 @@ import { getDb } from './db.js';
 import { createAuthMiddleware, isDesktopAvailable, requireAuth } from './auth.js';
 import { getPoolSummary } from './allocator.js';
 import { DesktopSyncEngine } from './syncEngine.js';
+import { UploadQueueManager } from './uploadQueue.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createSettingsRouter } from './routes/settings.js';
 import { createAccountsRouter } from './routes/accounts.js';
@@ -32,12 +33,15 @@ export async function createApp(dbArg, dbFilePath = DB_PATH) {
 
   const app = express();
   const syncEngine = new DesktopSyncEngine(db);
+  const uploadQueue = new UploadQueueManager(db);
   if (isDesktopAvailable()) {
     await syncEngine.start();
   }
+  await uploadQueue.start();
 
   app.locals.db = db;
   app.locals.syncEngine = syncEngine;
+  app.locals.uploadQueue = uploadQueue;
 
   app.use(cors());
   app.use(express.json({ limit: '2mb' }));
@@ -63,7 +67,7 @@ export async function createApp(dbArg, dbFilePath = DB_PATH) {
   app.use('/api/auth', createAuthRouter(db));
   app.use('/api/settings', createSettingsRouter(db, dbFilePath));
   app.use('/api/accounts', createAccountsRouter(db));
-  app.use('/api/drive', createDriveRouter(db));
+  app.use('/api/drive', createDriveRouter(db, uploadQueue));
   app.use('/api/sync', createSyncRouter(db, syncEngine));
 
   const distDir = path.join(ROOT_DIR, 'dist');

@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import Busboy from 'busboy';
-import { THUMBS_DIR, TMP_DIR } from '../config.js';
+import { QUEUE_DIR, THUMBS_DIR, TMP_DIR } from '../config.js';
 import { getOAuthSettings } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { adjustAccountQuotaOptimistic, selectTargetAccount } from '../allocator.js';
@@ -156,9 +156,49 @@ async function deleteRemoteFile(db, fileWithAccount) {
   await adjustAccountQuotaOptimistic(db, account.id, -Number(fileWithAccount.size));
 }
 
-export function createDriveRouter(db) {
+export function createDriveRouter(db, uploadQueue = null) {
   const router = express.Router();
   router.use(requireAuth);
+
+  router.get('/queue', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.json({ jobs: [] });
+      res.json({ jobs: await uploadQueue.listJobs(req.user.id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/queue/:id/retry', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const job = await uploadQueue.retryJob(req.user.id, req.params.id);
+      if (!job) return res.status(404).json({ error: 'Upload job not found' });
+      res.json({ job });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/queue/:id', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const ok = await uploadQueue.cancelJob(req.user.id, req.params.id);
+      if (!ok) return res.status(404).json({ error: 'Upload job not found' });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/queue', async (req, res, next) => {
+    try {
+      if (uploadQueue) await uploadQueue.clearFinished(req.user.id);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.get('/items', async (req, res, next) => {
     try {
@@ -464,6 +504,7 @@ export function createDriveRouter(db) {
   router.post('/upload', async (req, res, next) => {
     try {
       const userId = req.user.id;
+      const isAsyncQueue = req.query.async === 'true' && Boolean(uploadQueue);
       const settings = await getOAuthSettings(db);
       const busboy = Busboy({
         headers: req.headers,
@@ -476,9 +517,10 @@ export function createDriveRouter(db) {
       let fileWritePromise = null;
       let fileMeta = null;
       let sizeLimitExceeded = false;
+      let queuedSuccessfully = false;
 
       req.on('aborted', () => {
-        cleanupTemp(tempFiles);
+        if (!queuedSuccessfully) cleanupTemp(tempFiles);
       });
 
       busboy.on('field', (name, val) => {
@@ -494,7 +536,10 @@ export function createDriveRouter(db) {
         const rawName = info.filename || 'untitled';
         const safeName = path.basename(rawName);
         const mimeType = info.mimeType || 'application/octet-stream';
-        const tempPath = path.join(TMP_DIR, `${crypto.randomUUID()}.upload`);
+        const jobUuid = crypto.randomUUID();
+        const destDir = isAsyncQueue ? QUEUE_DIR : TMP_DIR;
+        fs.mkdirSync(destDir, { recursive: true });
+        const tempPath = path.join(destDir, `${jobUuid}.upload`);
         tempFiles.push(tempPath);
 
         const hash = crypto.createHash('sha256');
@@ -513,7 +558,7 @@ export function createDriveRouter(db) {
           fileStream.resume();
         });
 
-        fileMeta = { name: safeName, mimeType, tempPath };
+        fileMeta = { jobUuid, name: safeName, mimeType, tempPath };
         fileWritePromise = new Promise((resolve, reject) => {
           fileStream.pipe(writeStream);
           writeStream.on('finish', () => {
@@ -570,6 +615,29 @@ export function createDriveRouter(db) {
             }
           }
 
+          // Validate an eligible account exists right away
+          const targetProvider = fields.targetProvider || settings.preferredStorage || 'auto';
+          const targetAccount = await selectTargetAccount(db, userId, size, {
+            preferredProvider: targetProvider,
+          });
+
+          if (isAsyncQueue) {
+            const job = await uploadQueue.enqueue({
+              id: fileMeta.jobUuid,
+              userId,
+              folderId,
+              relativePath: fields.relativePath ? String(fields.relativePath) : '',
+              fileName: fileMeta.name,
+              mimeType: fileMeta.mimeType,
+              size,
+              sha256,
+              localTempPath: fileMeta.tempPath,
+              targetProvider,
+            });
+            queuedSuccessfully = true;
+            return res.status(202).json({ job });
+          }
+
           if (fields.relativePath) {
             const parts = String(fields.relativePath).split('/').filter(Boolean);
             if (parts.length > 1) {
@@ -577,10 +645,6 @@ export function createDriveRouter(db) {
               folderId = await ensureNestedFolder(db, userId, folderId, parts);
             }
           }
-
-          const targetAccount = await selectTargetAccount(db, userId, size, {
-            preferredProvider: fields.targetProvider || settings.preferredStorage || 'auto',
-          });
 
           let uploadResult;
           if (targetAccount.provider === 'google') {
@@ -636,7 +700,7 @@ export function createDriveRouter(db) {
         } catch (err) {
           next(err);
         } finally {
-          cleanupTemp(tempFiles);
+          if (!queuedSuccessfully) cleanupTemp(tempFiles);
         }
       });
 

@@ -9,6 +9,7 @@ import {
   Laptop,
   LogOut,
   Plus,
+  RotateCcw,
   Server,
   Settings,
   Star,
@@ -60,7 +61,9 @@ export function App() {
   const [loadingItems, setLoadingItems] = useState(false);
 
   const [uploads, setUploads] = useState([]);
+  const [queueJobs, setQueueJobs] = useState([]);
   const [toasts, setToasts] = useState([]);
+  const seenDoneJobsRef = useRef(new Set());
 
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState(null);
@@ -120,6 +123,23 @@ export function App() {
     setSyncStatus(data);
   }, [authState.user, authState.desktopAvailable]);
 
+  const refreshUploadQueue = useCallback(async () => {
+    if (!authState.user) return;
+    const { jobs } = await api.getUploadQueue();
+    let newlyCompleted = false;
+    for (const job of jobs) {
+      if (job.status === 'done' && !seenDoneJobsRef.current.has(job.id)) {
+        seenDoneJobsRef.current.add(job.id);
+        newlyCompleted = true;
+      }
+    }
+    setQueueJobs(jobs);
+    if (newlyCompleted) {
+      refreshOverview().catch(() => {});
+      refreshItems();
+    }
+  }, [authState.user, refreshOverview, refreshItems]);
+
   const refreshItems = useCallback(async () => {
     if (!authState.user || !isExplorerTab) return;
     setLoadingItems(true);
@@ -143,7 +163,27 @@ export function App() {
     refreshOverview().catch((e) => notify(e.message, 'error'));
     refreshSettings().catch((e) => notify(e.message, 'error'));
     refreshSyncStatus().catch(() => {});
+    api.getUploadQueue()
+      .then(({ jobs }) => {
+        for (const j of jobs) {
+          if (j.status === 'done') seenDoneJobsRef.current.add(j.id);
+        }
+        setQueueJobs(jobs);
+      })
+      .catch(() => {});
   }, [authState.user, refreshOverview, refreshSettings, refreshSyncStatus, notify]);
+
+  const hasActiveQueueJobs = queueJobs.some(
+    (j) => j.status === 'queued' || j.status === 'uploading'
+  );
+
+  useEffect(() => {
+    if (!authState.user || !hasActiveQueueJobs) return;
+    const timer = setInterval(() => {
+      refreshUploadQueue().catch(() => {});
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [authState.user, hasActiveQueueJobs, refreshUploadQueue]);
 
   useEffect(() => {
     refreshItems();
@@ -319,21 +359,15 @@ export function App() {
           relativePath
         );
         xhrMapRef.current.delete(jobId);
-        setUploads((prev) =>
-          prev.map((u) =>
-            u.id === jobId
-              ? {
-                  ...u,
-                  progress: 100,
-                  status: 'done',
-                  nodeEmail: res.file.account_email,
-                }
-              : u
-          )
-        );
-        notify(`Uploaded "${file.name}" → ${res.file.account_email}`, 'success');
-        refreshOverview();
-        refreshItems();
+        // Remove temporary staging indicator once handed off to persistent server queue
+        setUploads((prev) => prev.filter((u) => u.id !== jobId));
+        if (res.job) {
+          refreshUploadQueue().catch(() => {});
+        } else if (res.file) {
+          notify(`Uploaded "${file.name}" → ${res.file.account_email}`, 'success');
+          refreshOverview();
+          refreshItems();
+        }
       } catch (err) {
         xhrMapRef.current.delete(jobId);
         setUploads((prev) =>
@@ -809,31 +843,37 @@ export function App() {
         </div>
       </main>
 
-      {uploads.length > 0 && (
+      {(uploads.length > 0 || queueJobs.length > 0) && (
         <div className="upload-tray">
           <div className="upload-tray-head">
-            <span>Uploads ({uploads.length})</span>
-            <button className="icon-btn" onClick={() => setUploads([])} title="Clear">
+            <span>
+              Background Uploads ({uploads.length + queueJobs.length})
+            </span>
+            <button
+              className="icon-btn"
+              onClick={async () => {
+                setUploads([]);
+                await api.clearUploadQueue().catch(() => {});
+                refreshUploadQueue().catch(() => {});
+              }}
+              title="Clear completed"
+            >
               <X size={15} />
             </button>
           </div>
-          {uploads.slice(-4).map((u) => (
+          {uploads.slice(-3).map((u) => (
             <div key={u.id} className="upload-row">
               <div className="upload-row-top">
                 <span className="truncate">{u.name}</span>
                 <div className="row-gap">
                   <span className="muted-sm">
-                    {u.status === 'done'
-                      ? 'Done'
-                      : u.status === 'error'
-                        ? 'Failed'
-                        : `${u.progress}%`}
+                    {u.status === 'error' ? 'Failed' : `Staging ${u.progress}%`}
                   </span>
                   {u.status === 'uploading' && (
                     <button
                       className="icon-btn"
                       style={{ width: 22, height: 22 }}
-                      title="Cancel upload"
+                      title="Cancel"
                       onClick={() => handleCancelUpload(u.id)}
                     >
                       <X size={13} />
@@ -847,8 +887,61 @@ export function App() {
                   style={{ width: `${u.progress}%` }}
                 />
               </div>
-              {u.nodeEmail && <div className="muted-xs">Saved to {u.nodeEmail}</div>}
               {u.error && <div className="err-xs">{u.error}</div>}
+            </div>
+          ))}
+          {queueJobs.slice(0, 5).map((job) => (
+            <div key={job.id} className="upload-row">
+              <div className="upload-row-top">
+                <span className="truncate">{job.relative_path || job.file_name}</span>
+                <div className="row-gap">
+                  <span className="muted-sm">
+                    {job.status === 'done'
+                      ? 'Done'
+                      : job.status === 'failed'
+                        ? 'Failed'
+                        : job.status === 'cancelled'
+                          ? 'Cancelled'
+                          : job.status === 'queued'
+                            ? 'Queued'
+                            : `${job.progress}%`}
+                  </span>
+                  {job.status === 'failed' && (
+                    <button
+                      className="icon-btn"
+                      style={{ width: 22, height: 22 }}
+                      title="Retry upload"
+                      onClick={() =>
+                        api.retryUploadJob(job.id).then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
+                      }
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                  )}
+                  {(job.status === 'queued' || job.status === 'uploading') && (
+                    <button
+                      className="icon-btn"
+                      style={{ width: 22, height: 22 }}
+                      title="Cancel job"
+                      onClick={() =>
+                        api.cancelUploadJob(job.id).then(() => refreshUploadQueue()).catch(() => {})
+                      }
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="meter-track thin">
+                <div
+                  className={`meter-fill ${job.status === 'failed' ? 'err' : ''}`}
+                  style={{
+                    width: `${job.status === 'done' ? 100 : job.status === 'queued' ? 10 : job.progress}%`,
+                  }}
+                />
+              </div>
+              {job.account_email && <div className="muted-xs">Saved to {job.account_email}</div>}
+              {job.error && <div className="err-xs">{job.error}</div>}
             </div>
           ))}
         </div>

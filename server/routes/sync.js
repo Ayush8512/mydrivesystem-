@@ -1,9 +1,35 @@
 import fs from 'node:fs';
 import express from 'express';
 import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { getSyncSettings, saveSyncSettings } from '../db.js';
 import { isDesktopAvailable, requireAuth } from '../auth.js';
 import { mountWindowsDrive, unmountWindowsDrive } from '../syncEngine.js';
+
+const execFileAsync = promisify(execFile);
+
+async function applyWindowsAutoStart(enabled) {
+  if (process.platform !== 'win32') return;
+  const exePath = process.env.UNIDRIVE_EXE_PATH;
+  if (!exePath) return;
+
+  const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  if (enabled) {
+    await execFileAsync('reg', [
+      'add',
+      runKey,
+      '/v',
+      'UniDrive',
+      '/t',
+      'REG_SZ',
+      '/d',
+      `"${exePath}" --hidden`,
+      '/f',
+    ]).catch(() => {});
+  } else {
+    await execFileAsync('reg', ['delete', runKey, '/v', 'UniDrive', '/f']).catch(() => {});
+  }
+}
 
 export function createSyncRouter(db, syncEngine) {
   const router = express.Router();
@@ -28,10 +54,11 @@ export function createSyncRouter(db, syncEngine) {
 
   router.put('/settings', async (req, res, next) => {
     try {
-      const { enabled, autoMount, folderPath, driveLetter, intervalSec } = req.body || {};
+      const { enabled, autoMount, autoStart, folderPath, driveLetter, intervalSec } = req.body || {};
       await saveSyncSettings(db, {
         enabled,
         autoMount,
+        autoStart,
         folderPath,
         driveLetter,
         intervalSec,
@@ -40,6 +67,9 @@ export function createSyncRouter(db, syncEngine) {
 
       const updated = await getSyncSettings(db);
       fs.mkdirSync(updated.folderPath, { recursive: true });
+      if (typeof autoStart === 'boolean') {
+        await applyWindowsAutoStart(autoStart);
+      }
 
       if (updated.enabled) {
         await syncEngine.start();

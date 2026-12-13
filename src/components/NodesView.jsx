@@ -2,6 +2,8 @@ import React from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  CloudDownload,
+  CloudUpload,
   FolderOpen,
   HardDrive,
   Plus,
@@ -21,6 +23,8 @@ export function NodesView({
   onConnectGoogle,
   onConnectTelegram,
   onSyncAll,
+  onBackupToCloud,
+  onRecoverAccount,
   onSyncOne,
   onDeleteAccount,
   onViewNodeFiles,
@@ -140,6 +144,16 @@ export function NodesView({
           >
             <RefreshCw size={15} />
             Sync Quotas
+          </button>
+
+          <button
+            className="btn btn-secondary"
+            onClick={onBackupToCloud}
+            disabled={pool.telegramCount + pool.googleCount === 0}
+            title="Save your folder tree & file catalog directly inside Telegram / Google Drive so uninstalling never loses your index"
+          >
+            <CloudUpload size={15} />
+            Backup Catalog to Cloud
           </button>
         </div>
       </div>
@@ -274,6 +288,15 @@ export function NodesView({
                     >
                       <FolderOpen size={15} />
                     </button>
+                    {acc.provider !== 'local_sim' && (
+                      <button
+                        className="icon-btn"
+                        title="Scan & recover existing UniDrive files/folders from this account"
+                        onClick={() => onRecoverAccount(acc)}
+                      >
+                        <CloudDownload size={15} />
+                      </button>
+                    )}
                     <button
                       className="icon-btn"
                       title="Sync quota"

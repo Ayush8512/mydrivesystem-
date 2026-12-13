@@ -1,6 +1,6 @@
 {
   "name": "unidrive-pool",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "Ayush Pandey",
   "description": "Unified Cloud Storage Pool combining Telegram and Google Drive accounts into one drive",
   "license": "MIT",
@@ -46,6 +46,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
     }

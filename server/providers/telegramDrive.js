@@ -456,3 +456,82 @@ export async function deleteFromTelegram(db, account, remoteFileId) {
     // Ignore if already deleted on Telegram
   }
 }
+
+export async function saveTelegramIndexSnapshot(db, account, jsonString) {
+  const client = await getTelegramClient(db, account);
+  const targetChannelId =
+    account.drive_folder_id || (await ensureTelegramPoolWorkspace(client)).channelId;
+  const peer = await client.getInputEntity(targetChannelId);
+  const buf = Buffer.from(jsonString, 'utf8');
+  buf.name = 'unidrive-index.json';
+
+  const msg = await client.sendFile(peer, {
+    file: buf,
+    forceDocument: true,
+    caption: '#UNIDRIVE_INDEX_V1',
+    attributes: [new Api.DocumentAttributeFilename({ fileName: 'unidrive-index.json' })],
+  });
+  return `${targetChannelId}:${msg.id}`;
+}
+
+export async function scanTelegramPoolAccount(db, account) {
+  const client = await getTelegramClient(db, account);
+  const dialogs = await client.getDialogs({ limit: 200 });
+  const poolChannels = dialogs.filter(
+    (d) =>
+      d.isChannel &&
+      (d.title === TG_ROOT_CHANNEL_TITLE || d.title?.startsWith('UniDrive - '))
+  );
+
+  let latestSnapshot = null;
+  let latestSnapshotDate = 0;
+  const discoveredChannels = [];
+  const discoveredFiles = [];
+
+  for (const dialog of poolChannels) {
+    const channelPeerId = toPeerChannelId(dialog.entity);
+    const isRoot = dialog.title === TG_ROOT_CHANNEL_TITLE;
+    const folderName = isRoot ? null : dialog.title.replace(/^UniDrive - /, '').trim();
+
+    if (!isRoot && folderName) {
+      discoveredChannels.push({ channelPeerId, folderName });
+    }
+
+    const peer = await client.getInputEntity(channelPeerId);
+    for await (const msg of client.iterMessages(peer, { limit: 1000 })) {
+      if (!msg?.media?.document) continue;
+      const doc = msg.media.document;
+      const nameAttr = (doc.attributes || []).find(
+        (a) => a.className === 'DocumentAttributeFilename'
+      );
+      const fileName = nameAttr?.fileName || msg.message || `telegram-file-${msg.id}`;
+
+      if (msg.message === '#UNIDRIVE_INDEX_V1' || fileName === 'unidrive-index.json') {
+        if (msg.date >= latestSnapshotDate) {
+          try {
+            const buf = await client.downloadMedia(msg);
+            if (Buffer.isBuffer(buf)) {
+              latestSnapshot = JSON.parse(buf.toString('utf8'));
+              latestSnapshotDate = msg.date;
+            }
+          } catch {
+            // Ignore malformed snapshot
+          }
+        }
+        continue;
+      }
+
+      discoveredFiles.push({
+        remoteFileId: `${channelPeerId}:${msg.id}`,
+        channelPeerId,
+        folderName,
+        name: fileName,
+        mimeType: doc.mimeType || 'application/octet-stream',
+        size: Number(doc.size || 0),
+        createdAt: msg.date ? new Date(msg.date * 1000).toISOString() : new Date().toISOString(),
+      });
+    }
+  }
+
+  return { latestSnapshot, discoveredChannels, discoveredFiles };
+}

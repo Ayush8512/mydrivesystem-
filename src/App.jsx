@@ -758,6 +758,31 @@ export function App() {
               onConnectGoogle={handleConnectGoogle}
               onConnectTelegram={() => setTelegramModalOpen(true)}
               onSyncAll={handleSyncAll}
+              onBackupToCloud={async () => {
+                try {
+                  const res = await api.backupToCloud();
+                  notify(
+                    `Backed up ${res.foldersCount} folder(s) & ${res.filesCount} file(s) to ${res.savedTo.join(', ')}`,
+                    'success'
+                  );
+                } catch (err) {
+                  notify(err.message, 'error');
+                }
+              }}
+              onRecoverAccount={async (acc) => {
+                try {
+                  notify(`Scanning ${acc.email} for existing UniDrive files...`, 'info');
+                  const res = await api.recoverAccount(acc.id);
+                  setPool(res.pool);
+                  await refreshItems();
+                  notify(
+                    `Recovered ${res.recoveredFolders} folder(s) & ${res.recoveredFiles} file(s) from ${acc.email}!`,
+                    'success'
+                  );
+                } catch (err) {
+                  notify(err.message, 'error');
+                }
+              }}
               onSyncOne={handleSyncOne}
               onDeleteAccount={handleDeleteAccount}
               onViewNodeFiles={(id) => {

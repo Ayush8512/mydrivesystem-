@@ -1,50 +1,152 @@
-# UniDrive — Unified Google Drive Storage Pool (Desktop + Multi-User Cloud)
+<div align="center">
 
-Merge multiple 15 GB Google Drive accounts (10–20+ accounts = **150–300+ GB**) into one unified cloud drive. Runs as a **Windows Desktop App (Electron + System Tray + `U:\` drive mount)** or as a **Multi-User Cloud Web App**.
+# UniDrive
+
+**Unified Multi-Cloud Storage Pool — Merge Telegram (Unlimited) & Google Drive (15 GB × N) into One Drive**
+
+[![CI](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/ci.yml/badge.svg)](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/ci.yml)
+[![Release](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/release.yml/badge.svg)](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js 24](https://img.shields.io/badge/Node.js-24+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Electron](https://img.shields.io/badge/Desktop-Windows%20%7C%20Electron-47848F?logo=electron&logoColor=white)](https://github.com/Ayush8512/mydrivesystem-/releases)
+
+[Download Windows Installer](https://github.com/Ayush8512/mydrivesystem-/releases/latest) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Backup & Recovery](#backup--uninstall-safety) · [Cloud Deploy](#cloud-deployment-free-tier)
+
+</div>
+
+---
+
+## Overview
+
+**UniDrive** turns your existing **Telegram account** (unlimited cloud storage, up to 2 GB/file free or 4 GB Premium) and multiple **Google Drive accounts** (15 GB each × 10–20+ accounts = 150–300+ GB) into a single unified cloud drive with a Google Drive–style interface, Windows File Explorer integration (`U:\`), and multi-user isolation.
+
+---
 
 ## Features
-- **Multi-User Isolation:** Built-in Sign Up / Sign In with salted `scrypt` passwords and signed HTTP-only session cookies (`unidrive_session`).
-- **Most-Free-Space (MFS) Routing:** Automatically places uploads on whichever connected Google Drive has the most free space.
-- **5 GB Max Single-File Guard:** Configurable per-file upload limit (defaults to 5 GB) with streaming multipart uploads and live cancellation.
-- **Google Drive Web Features:** Unified Pool, Recent, Starred, Trash (Restore & Empty Trash), Folder Upload (preserving subfolders), Inline Preview, and SHA-256 File Details.
-- **Drive for Desktop (Local Windows Mode):** 2-way folder mirror sync, System Tray integration, and 1-click **`U:\` drive letter mount** in Windows File Explorer.
-- **Dual Database Support:** Zero-config local **SQLite** (`data/unidrive.db`) OR **PostgreSQL** (`DATABASE_URL` for Neon, Supabase, or Render).
 
-## Run Locally (Web Server)
+- **Telegram MTProto Unlimited Storage (`GramJS`):**
+  - Connect with Phone + OTP (+ 2FA if enabled).
+  - Automatically creates a **`UniDrive`** Chat Folder and **`UniDrive - Root`** Private Channel in your Telegram sidebar on first login (gracefully falls back if Telegram's 10-folder limit is full).
+  - Optionally link top-level UniDrive folders to dedicated Private Channels (`UniDrive - <Folder>`).
+- **Google Drive Multi-Account Pooling:**
+  - Connect unlimited 15 GB Gmail accounts via OAuth 2.0 (`drive.file` least-privilege scope inside `UniDrive_Pool`).
+  - Automatic **Most-Free-Space (MFS)** routing places each upload on whichever node has the most headroom.
+- **Rich File Explorer & Media Experience:**
+  - **Cached Real Photo Thumbnails** (`GET /api/drive/files/:id/thumbnail`) using Telegram's lightweight built-in thumbnails.
+  - **Photo Lightbox** with keyboard (`←` / `→`) navigation, plus inline preview for PDF, video, audio, and code/text.
+  - **Bulk Select & Move**, **Folder Upload** (preserves nested directory trees), **Starred**, **Recent**, and **Trash** (Restore / Empty Trash).
+  - **Configurable Max File Guard** (defaults to `5 GB` per file, adjustable up to `14 GB`).
+- **Drive for Desktop (Windows):**
+  - Mount your pool as a real drive letter (`U:\` – `Z:\`) in **This PC** with a custom **UniDrive** icon & label, 2-way folder mirror sync, and System Tray controls.
+- **Multi-User Auth & Dual Database:**
+  - Salted `scrypt` authentication + HMAC-SHA256 `HttpOnly` session cookies with per-user isolation (`user_id`).
+  - Zero-config **SQLite** locally (`node:sqlite`), or **PostgreSQL** (`DATABASE_URL`) for cloud hosting.
+- **Cloud Backup & Recovery:**
+  - **Backup Catalog to Cloud** saves your folder tree & file index into Telegram (`#UNIDRIVE_INDEX_V1`) and Google Drive (`.unidrive-index.json`).
+  - **Scan & Recover** rebuilds your folders and files directly from Telegram channels or Google Drive `UniDrive_Pool` even on a brand-new PC.
+
+---
+
+## Architecture
+
+```text
+┌───────────────────────────┐
+│   React + Vite Frontend   │  Grid/List Explorer, Thumbnails, Lightbox, Nodes, Sync
+└─────────────┬─────────────┘
+              │ HTTP / Multipart Streaming / Auth Cookies
+┌─────────────▼─────────────┐
+│   Express API (Node 24)   │  Auth, MFS Allocator, Thumbnail Cache, Sync Engine
+├─────────────┬─────────────┤
+│  AES-256-GCM Token Vault  │  SQLite (local)  <──or──>  PostgreSQL (cloud)
+└──────┬──────────────┬─────┘
+       │              │
+┌──────▼──────┐ ┌─────▼────────────────┐
+│ Google Drive│ │ Telegram MTProto     │
+│ API v3      │ │ (UniDrive Channels)  │
+└─────────────┘ └──────────────────────┘
+```
+
+---
+
+## Quick Start
+
+### Option 1: Windows Desktop Installer (`.exe`)
+1. Download the latest `UniDrive.Setup.x.x.x.exe` from [GitHub Releases](https://github.com/Ayush8512/mydrivesystem-/releases/latest).
+2. Run the installer *(if Windows SmartScreen appears before code signing is active, click **More info → Run anyway**)*.
+3. Launch **UniDrive** from the Start Menu or Desktop shortcut and create your Workspace Admin account.
+
+### Option 2: Run from Source (Windows / macOS / Linux)
+Requires **Node.js 24+**.
 
 ```powershell
+git clone https://github.com/Ayush8512/mydrivesystem-.git
+cd mydrivesystem-
 npm install
 npm run build
 npm start
 ```
 
-Open `http://localhost:4000` and create your first account (automatically becomes Workspace Admin).
-
-## Run / Build Windows Desktop App (Electron)
+Open `http://localhost:4000`, or launch the Electron desktop window directly:
 
 ```powershell
-# Launch desktop app window with System Tray
 npm run desktop
+```
 
-# Build Windows NSIS installer into release/
+---
+
+## Connecting Storage Providers
+
+### Telegram (Fastest — 1 Minute)
+1. Sign in at [my.telegram.org/apps](https://my.telegram.org/apps) and create an app under **API development tools**.
+2. Open **UniDrive → OAuth Setup**, enter your `api_id` and `api_hash`, and click **Save Settings**.
+3. Go to **Connected Drives → Connect Telegram (Unlimited)** and verify with OTP.
+
+### Google Drive (Optional — 15 GB per Gmail)
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/library/drive.googleapis.com), create a project and enable **Google Drive API**.
+2. Configure **OAuth Consent Screen** (**External → Testing**) and add your Gmail accounts under **Test users**.
+3. Create an **OAuth Client ID** (**Web application**) with Redirect URI `http://localhost:4000/api/accounts/google/callback`.
+4. Save the `Client ID` and `Client Secret` in **UniDrive → OAuth Setup**, then connect each Gmail from **Connected Drives**.
+
+---
+
+## Backup & Uninstall Safety
+
+- **Your files never live inside the app:** Photos, videos, and documents live safely in your **Telegram Private Channels** and **Google Drive (`UniDrive_Pool`)**.
+- **Uninstalling preserves local data:** The Windows installer sets `deleteAppDataOnUninstall: false`, keeping `%APPDATA%\UniDrive\data` intact across uninstalls/upgrades.
+- **Switching PCs or formatting Windows:**
+  1. Click **Backup Catalog to Cloud** in **Connected Drives** (or download a local `.db` backup in **OAuth Setup**).
+  2. On your new PC, reconnect your Telegram / Google account and click the **Scan & Recover** (cloud download) icon on the node card — UniDrive restores your folder tree and file catalog automatically.
+
+---
+
+## Cloud Deployment (Free Tier)
+
+Deploy as a multi-user web app on **Render** + **Neon / Supabase PostgreSQL** using [`render.yaml`](render.yaml):
+
+1. Create a free PostgreSQL database on [Neon](https://neon.tech) or [Supabase](https://supabase.com) and copy its `DATABASE_URL`.
+2. Create a new **Blueprint** or **Web Service** on [Render](https://render.com) connected to this repository.
+3. Set environment variables:
+   - `DATABASE_URL` = your Postgres connection string
+   - `DISABLE_DESKTOP_SYNC` = `true`
+   - `TELEGRAM_API_ID` & `TELEGRAM_API_HASH` (and/or `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`)
+
+---
+
+## Development & Tests
+
+```powershell
+# Run automated test suite (auth, isolation, MFS pooling, limits, sync, thumbnails)
+npm test
+
+# Run dev servers (Express API :4000 + Vite HMR :5173)
+npm run dev
+
+# Package Windows NSIS installer into release/
 npm run dist:win
 ```
 
-## Automated Releases & Free Code Signing (GitHub Actions + SignPath)
-- `.github/workflows/ci.yml` runs `npm test` and `npm run build` on every push.
-- `.github/workflows/release.yml` builds the Windows NSIS installer when you push a version tag:
-  ```powershell
-  git tag v1.0.0
-  git push origin v1.0.0
-  ```
-- To remove Windows SmartScreen warnings for open-source releases, connect this public MIT-licensed repo to **[SignPath Foundation](https://about.signpath.io/product/open-source)** and trigger the GitHub Actions workflow artifact signing.
-
-## Deploy Free in the Cloud (Render + Neon / Supabase Postgres)
-1. Create a free PostgreSQL database on [Neon](https://neon.tech) or [Supabase](https://supabase.com) and copy its `DATABASE_URL`.
-2. Deploy this repo to [Render](https://render.com) using `render.yaml` (Free plan).
-3. Set environment variables on Render:
-   - `DATABASE_URL`, `DISABLE_DESKTOP_SYNC=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI=https://<your-app>.onrender.com/api/accounts/google/callback`.
-4. Add that Redirect URI to your Google Cloud Console OAuth Client.
+---
 
 ## License
-[MIT](LICENSE)
+
+Licensed under the [MIT License](LICENSE) — Copyright © 2026 Ayush Pandey.

@@ -52,6 +52,8 @@ export const api = {
     }),
   syncAllAccounts: () => request('/api/accounts/sync-all', { method: 'POST' }),
   syncAccount: (id) => request(`/api/accounts/${id}/sync`, { method: 'POST' }),
+  backupToCloud: () => request('/api/accounts/backup-cloud', { method: 'POST' }),
+  recoverAccount: (id) => request(`/api/accounts/${id}/recover`, { method: 'POST' }),
   deleteAccount: (id, force = false) =>
     request(`/api/accounts/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
 

@@ -193,3 +193,84 @@ export async function deleteFromGoogleDrive(db, account, remoteFileId) {
     throw err;
   }
 }
+
+export async function listGooglePoolFiles(db, account) {
+  const drive = await getAuthenticatedDrive(db, account);
+  const folderId = await ensurePoolFolder(db, account);
+  const items = [];
+  let pageToken = undefined;
+
+  do {
+    const res = await drive.files.list({
+      q: `'${folderId}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`,
+      fields: 'nextPageToken, files(id, name, mimeType, size, createdTime, modifiedTime)',
+      pageSize: 200,
+      pageToken,
+    });
+    for (const f of res.data.files || []) {
+      if (f.name === '.unidrive-index.json') continue;
+      items.push({
+        remoteFileId: f.id,
+        name: f.name,
+        mimeType: f.mimeType || 'application/octet-stream',
+        size: Number(f.size || 0),
+        createdAt: f.createdTime || new Date().toISOString(),
+      });
+    }
+    pageToken = res.data.nextPageToken || undefined;
+  } while (pageToken);
+
+  return items;
+}
+
+export async function saveGoogleIndexSnapshot(db, account, jsonString) {
+  const drive = await getAuthenticatedDrive(db, account);
+  const folderId = await ensurePoolFolder(db, account);
+
+  const existing = await drive.files.list({
+    q: `'${folderId}' in parents and name = '.unidrive-index.json' and trashed = false`,
+    fields: 'files(id)',
+    pageSize: 1,
+  });
+
+  const existingId = existing.data.files?.[0]?.id;
+  if (existingId) {
+    await drive.files.update({
+      fileId: existingId,
+      media: {
+        mimeType: 'application/json',
+        body: jsonString,
+      },
+    });
+    return existingId;
+  }
+
+  const created = await drive.files.create({
+    requestBody: {
+      name: '.unidrive-index.json',
+      parents: [folderId],
+    },
+    media: {
+      mimeType: 'application/json',
+      body: jsonString,
+    },
+    fields: 'id',
+  });
+  return created.data.id;
+}
+
+export async function loadGoogleIndexSnapshot(db, account) {
+  const drive = await getAuthenticatedDrive(db, account);
+  const folderId = await ensurePoolFolder(db, account);
+
+  const existing = await drive.files.list({
+    q: `'${folderId}' in parents and name = '.unidrive-index.json' and trashed = false`,
+    fields: 'files(id)',
+    pageSize: 1,
+  });
+  const fileId = existing.data.files?.[0]?.id;
+  if (!fileId) return null;
+
+  const res = await drive.files.get({ fileId, alt: 'media' }, { responseType: 'text' });
+  return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+}

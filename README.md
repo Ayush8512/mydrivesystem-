@@ -72,7 +72,7 @@
 
 ### Option 1: Windows Desktop Installer (`.exe`)
 1. Download the latest `UniDrive.Setup.x.x.x.exe` from [GitHub Releases](https://github.com/Ayush8512/mydrivesystem-/releases/latest).
-2. Run the installer *(if Windows SmartScreen appears before code signing is active, click **More info → Run anyway**)*.
+2. Run the installer *(free code signing for open-source Windows builds uses [SignPath Foundation](https://signpath.org/) — until signing is active, click **More info → Run anyway** if SmartScreen prompts)*.
 3. Launch **UniDrive** from the Start Menu or Desktop shortcut and create your Workspace Admin account.
 
 ### Option 2: Run from Source (Windows / macOS / Linux)
@@ -147,6 +147,8 @@ npm run dist:win
 
 ---
 
-## License
+## License & Acknowledgments
 
-Licensed under the [MIT License](LICENSE) — Copyright © 2026 Ayush Pandey.
+- Licensed under the [MIT License](LICENSE) — Copyright © 2026 Ayush Pandey.
+- See [PRIVACY.md](PRIVACY.md) for our privacy policy.
+- Free code signing for Windows open-source releases is provided/applied via [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).

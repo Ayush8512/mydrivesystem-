@@ -293,7 +293,8 @@ export function TelegramLoginModal({
   onSendCode,
   onVerify,
 }) {
-  const [step, setStep] = useState(telegramConfigured ? 'phone' : 'api'); // 'api' | 'phone' | 'code' | 'password'
+  const [step, setStep] = useState('phone'); // 'phone' | 'code' | 'password'
+  const [showApiFields, setShowApiFields] = useState(!telegramConfigured);
   const [apiId, setApiId] = useState('');
   const [apiHash, setApiHash] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -303,25 +304,15 @@ export function TelegramLoginModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  async function handleSaveApi(e) {
-    e.preventDefault();
-    setError('');
-    setBusy(true);
-    try {
-      await onSaveApiCreds({ telegramApiId: apiId.trim(), telegramApiHash: apiHash.trim() });
-      setStep('phone');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleSendCode(e) {
     e.preventDefault();
     setError('');
     setBusy(true);
     try {
+      if (showApiFields && apiId.trim() && apiHash.trim()) {
+        await onSaveApiCreds({ telegramApiId: apiId.trim(), telegramApiHash: apiHash.trim() });
+        setShowApiFields(false);
+      }
       const res = await onSendCode(phoneNumber);
       setLoginToken(res.loginToken);
       setStep('code');
@@ -354,6 +345,9 @@ export function TelegramLoginModal({
     }
   }
 
+  const needsApiInputs = showApiFields;
+  const missingApiInputs = !telegramConfigured && (!apiId.trim() || !apiHash.trim());
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -373,60 +367,6 @@ export function TelegramLoginModal({
           cloud storage (up to 2 GB/file, 4 GB on Premium).
         </p>
 
-        {step === 'api' && (
-          <form onSubmit={handleSaveApi} className="settings-form">
-            <div className="muted-xs" style={{ lineHeight: 1.5 }}>
-              Step 1 (one-time): Enter your Telegram <strong>api_id</strong> and{' '}
-              <strong>api_hash</strong> from{' '}
-              <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">
-                my.telegram.org/apps
-              </a>{' '}
-              (or ask the workspace owner).
-            </div>
-            <div className="form-group">
-              <label className="field-label">Telegram App api_id</label>
-              <input
-                autoFocus
-                className="input"
-                placeholder="e.g. 24198765"
-                value={apiId}
-                onChange={(e) => setApiId(e.target.value)}
-                disabled={!isAdmin}
-                required
-              />
-            </div>
-            <div className="form-group">
-              <label className="field-label">Telegram App api_hash</label>
-              <input
-                className="input"
-                placeholder="32-character hex string"
-                value={apiHash}
-                onChange={(e) => setApiHash(e.target.value)}
-                disabled={!isAdmin}
-                required
-              />
-            </div>
-            {!isAdmin && (
-              <div className="node-error">
-                Only the workspace Admin can save Telegram API credentials.
-              </div>
-            )}
-            {error && <div className="node-error">{error}</div>}
-            <div className="modal-actions">
-              <button type="button" className="btn btn-ghost" onClick={onClose}>
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={busy || !isAdmin || !apiId.trim() || !apiHash.trim()}
-              >
-                {busy ? 'Saving...' : 'Save API & Continue'}
-              </button>
-            </div>
-          </form>
-        )}
-
         {step === 'phone' && (
           <form onSubmit={handleSendCode} className="settings-form">
             <div className="form-group">
@@ -440,25 +380,70 @@ export function TelegramLoginModal({
                 required
               />
             </div>
-            {isAdmin && (
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ paddingLeft: 0 }}
-                  onClick={() => setStep('api')}
-                >
-                  Update Telegram API ID / Hash
-                </button>
-              </div>
+
+            {needsApiInputs ? (
+              <>
+                <div className="muted-xs" style={{ lineHeight: 1.5 }}>
+                  One-time API setup: Get free <strong>api_id</strong> &amp; <strong>api_hash</strong>{' '}
+                  from{' '}
+                  <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">
+                    my.telegram.org/apps
+                  </a>{' '}
+                  (or ask your friend).
+                </div>
+                <div className="form-group">
+                  <label className="field-label">Telegram App api_id</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. 24198765"
+                    value={apiId}
+                    onChange={(e) => setApiId(e.target.value)}
+                    disabled={!isAdmin}
+                    required={!telegramConfigured}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="field-label">Telegram App api_hash</label>
+                  <input
+                    className="input"
+                    placeholder="32-character hex string"
+                    value={apiHash}
+                    onChange={(e) => setApiHash(e.target.value)}
+                    disabled={!isAdmin}
+                    required={!telegramConfigured}
+                  />
+                </div>
+              </>
+            ) : (
+              isAdmin && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ paddingLeft: 0 }}
+                    onClick={() => setShowApiFields(true)}
+                  >
+                    Update Telegram API ID / Hash
+                  </button>
+                </div>
+              )
             )}
+
             {error && <div className="node-error">{error}</div>}
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onClose}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary" disabled={busy || !phoneNumber.trim()}>
-                {busy ? 'Sending OTP...' : 'Send Telegram OTP'}
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={busy || !phoneNumber.trim() || missingApiInputs}
+              >
+                {busy
+                  ? 'Sending OTP...'
+                  : needsApiInputs
+                    ? 'Save & Send Telegram OTP'
+                    : 'Send Telegram OTP'}
               </button>
             </div>
           </form>

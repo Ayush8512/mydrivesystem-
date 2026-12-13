@@ -119,5 +119,49 @@ export function createAuthRouter(db) {
     res.json({ ok: true });
   });
 
+  router.post('/desktop-auto', async (_req, res, next) => {
+    try {
+      if (!isDesktopAvailable()) {
+        return res.status(403).json({ error: 'Desktop auto-login is disabled in cloud mode.' });
+      }
+
+      let user = await db.get(
+        "SELECT id, email, name, role, created_at FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1"
+      );
+      if (!user) {
+        user = await db.get(
+          'SELECT id, email, name, role, created_at FROM users ORDER BY created_at ASC LIMIT 1'
+        );
+      }
+
+      if (!user) {
+        const id = crypto.randomUUID();
+        const now = new Date().toISOString();
+        const randomSecret = crypto.randomBytes(24).toString('hex');
+        await db.run(
+          `INSERT INTO users (id, email, name, password_hash, role, created_at)
+           VALUES (?, ?, ?, ?, 'admin', ?)`,
+          [id, 'local@unidrive.app', 'My UniDrive', hashPassword(randomSecret), now]
+        );
+        await db.run('UPDATE accounts SET user_id = ? WHERE user_id IS NULL', [id]);
+        await db.run('UPDATE folders SET user_id = ? WHERE user_id IS NULL', [id]);
+        await db.run('UPDATE files SET user_id = ? WHERE user_id IS NULL', [id]);
+        await db.run('UPDATE sync_state SET user_id = ? WHERE user_id IS NULL', [id]);
+        user = await db.get(
+          'SELECT id, email, name, role, created_at FROM users WHERE id = ?',
+          [id]
+        );
+      }
+
+      setSessionCookie(res, signSession(user.id));
+      res.json({
+        user,
+        desktopAvailable: true,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   return router;
 }

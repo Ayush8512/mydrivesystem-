@@ -616,6 +616,7 @@ export class DesktopSyncEngine {
           ? await uploadToTelegram(this.db, targetAccount, {
               tempFilePath: lf.fullPath,
               fileName,
+              folderPath: parentRel,
             })
           : await uploadToLocalSim(this.db, targetAccount, {
               tempFilePath: lf.fullPath,
@@ -666,6 +667,7 @@ export class DesktopSyncEngine {
           ? await uploadToTelegram(this.db, targetAccount, {
               tempFilePath: lf.fullPath,
               fileName: cf.name,
+              folderPath: '',
             })
           : await uploadToLocalSim(this.db, targetAccount, {
               tempFilePath: lf.fullPath,

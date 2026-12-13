@@ -37,20 +37,26 @@ async function ensureNestedFolder(db, userId, baseFolderId, nestedSegments) {
   return currentParent;
 }
 
-async function resolveFolderTelegramChannelId(db, userId, folderId) {
+async function resolveFolderTelegramMeta(db, userId, folderId) {
   let cursor = folderId || null;
   const seen = new Set();
+  const names = [];
+  let channelId = null;
+
   while (cursor && !seen.has(cursor)) {
     seen.add(cursor);
     const folder = await db.get(
-      'SELECT parent_id, telegram_channel_id FROM folders WHERE id = ? AND user_id = ? AND trashed_at IS NULL',
+      'SELECT name, parent_id, telegram_channel_id FROM folders WHERE id = ? AND user_id = ? AND trashed_at IS NULL',
       [cursor, userId]
     );
     if (!folder) break;
-    if (folder.telegram_channel_id) return folder.telegram_channel_id;
+    names.unshift(folder.name);
+    if (!channelId && folder.telegram_channel_id) {
+      channelId = folder.telegram_channel_id;
+    }
     cursor = folder.parent_id;
   }
-  return null;
+  return { channelId, folderPath: names.join('/') };
 }
 
 function removeFileQuietly(filePath) {
@@ -519,12 +525,17 @@ export class UploadQueueManager {
             throw new Error('Upload cancelled');
           }
           this.setLive(job.id, { phase: 'Connecting to Telegram' });
-          const channelId = await resolveFolderTelegramChannelId(this.db, job.user_id, folderId);
+          const { channelId, folderPath } = await resolveFolderTelegramMeta(
+            this.db,
+            job.user_id,
+            folderId
+          );
           lastSampleAt = Date.now();
           const res = await uploadToTelegram(this.db, targetAccount, {
             tempFilePath: job.local_temp_path,
             fileName: job.file_name,
             channelId,
+            folderPath,
             onProgress: handleProgress,
             onCooldown: (waitSec) => {
               this.setLive(job.id, {

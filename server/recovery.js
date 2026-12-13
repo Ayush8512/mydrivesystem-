@@ -120,9 +120,58 @@ export async function recoverAccountCatalog(db, userId, acc) {
       }
     }
 
+    const pathToFolderId = new Map();
+    for (const f of refreshedFolders) {
+      if (!f.parent_id) {
+        pathToFolderId.set(f.name.toLowerCase(), f.id);
+      }
+    }
+
+    async function ensureRecoveryFolderPath(folderPathStr) {
+      const clean = String(folderPathStr || '').trim();
+      if (!clean) return null;
+      const parts = clean.split('/').map((s) => s.trim()).filter(Boolean);
+      let parentId = null;
+      let keyAcc = '';
+      for (const part of parts) {
+        keyAcc = keyAcc ? `${keyAcc}/${part.toLowerCase()}` : part.toLowerCase();
+        if (pathToFolderId.has(keyAcc)) {
+          parentId = pathToFolderId.get(keyAcc);
+          continue;
+        }
+        const existing = parentId
+          ? await db.get(
+              'SELECT id FROM folders WHERE user_id = ? AND parent_id = ? AND lower(name) = lower(?) AND trashed_at IS NULL',
+              [userId, parentId, part]
+            )
+          : await db.get(
+              'SELECT id FROM folders WHERE user_id = ? AND parent_id IS NULL AND lower(name) = lower(?) AND trashed_at IS NULL',
+              [userId, part]
+            );
+        if (existing) {
+          pathToFolderId.set(keyAcc, existing.id);
+          parentId = existing.id;
+        } else {
+          const id = crypto.randomUUID();
+          const now = new Date().toISOString();
+          await db.run(
+            'INSERT INTO folders (id, user_id, parent_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [id, userId, parentId, part, now, now]
+          );
+          pathToFolderId.set(keyAcc, id);
+          parentId = id;
+          recoveredFolders++;
+        }
+      }
+      return parentId;
+    }
+
     for (const df of scan.discoveredFiles) {
       if (knownRemoteIds.has(df.remoteFileId)) continue;
-      const folderId = channelToFolderId.get(df.channelPeerId) || null;
+      let folderId = channelToFolderId.get(df.channelPeerId) || null;
+      if (df.folderPath) {
+        folderId = (await ensureRecoveryFolderPath(df.folderPath)) || folderId;
+      }
       await db.run(
         `INSERT INTO files (id, user_id, folder_id, name, mime_type, size, account_id, remote_file_id, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

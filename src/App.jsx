@@ -93,6 +93,17 @@ export function App() {
   const checkSession = useCallback(async () => {
     try {
       const me = await api.getMe();
+      if (!me.user && me.desktopAvailable) {
+        const auto = await api.desktopAutoLogin();
+        setAuthState({
+          loading: false,
+          user: auto.user,
+          hasAnyUser: true,
+          desktopAvailable: auto.desktopAvailable,
+          dbDialect: me.dbDialect || 'sqlite',
+        });
+        return;
+      }
       setAuthState({
         loading: false,
         user: me.user,
@@ -710,11 +721,15 @@ export function App() {
             <div className="truncate" style={{ fontWeight: 600, fontSize: '0.84rem' }}>
               {authState.user.name}
             </div>
-            <div className="truncate muted-xs">{authState.user.email}</div>
+            <div className="truncate muted-xs">
+              {authState.desktopAvailable ? 'Telegram & Drive Workspace' : authState.user.email}
+            </div>
           </div>
-          <button className="icon-btn" title="Sign out" onClick={handleLogout}>
-            <LogOut size={16} />
-          </button>
+          {!authState.desktopAvailable && (
+            <button className="icon-btn" title="Sign out" onClick={handleLogout}>
+              <LogOut size={16} />
+            </button>
+          )}
         </div>
       </aside>
 

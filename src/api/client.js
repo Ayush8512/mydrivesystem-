@@ -29,6 +29,7 @@ export const api = {
   register: (payload) =>
     request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
+  desktopAutoLogin: () => request('/api/auth/desktop-auto', { method: 'POST' }),
 
   getOverview: () => request('/api/overview'),
   getSettings: () => request('/api/settings'),

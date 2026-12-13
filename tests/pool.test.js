@@ -12,7 +12,11 @@ import {
   selectTargetAccount,
 } from '../server/allocator.js';
 import { UploadQueueManager } from '../server/uploadQueue.js';
-import { parseFloodWaitSeconds } from '../server/providers/telegramDrive.js';
+import {
+  formatTelegramCaption,
+  parseFloodWaitSeconds,
+  parseTelegramCaption,
+} from '../server/providers/telegramDrive.js';
 import { removeLocalSimDir } from '../server/providers/localSim.js';
 
 const testDbPath = path.join(os.tmpdir(), `unidrive-test-${Date.now()}.db`);
@@ -515,4 +519,33 @@ test('Telegram FloodWait parser extracts wait seconds from MTProto errors', () =
   assert.equal(parseFloodWaitSeconds(new Error('420: FLOOD_WAIT_42 (caused by messages.SendMedia)')), 42);
   assert.equal(parseFloodWaitSeconds(new Error('FLOOD_PREMIUM_WAIT_15')), 15);
   assert.equal(parseFloodWaitSeconds(new Error('Network timeout')), 0);
+});
+
+test('Telegram folder caption tags format and parse cleanly', () => {
+  const cap = formatTelegramCaption('IMG_001.jpg', 'nature/Hills');
+  assert.equal(cap, '[UniDrive|folder:nature/Hills] IMG_001.jpg');
+  assert.deepEqual(parseTelegramCaption(cap, 'fallback.jpg'), {
+    folderPath: 'nature/Hills',
+    fileName: 'IMG_001.jpg',
+  });
+
+  const rootCap = formatTelegramCaption('notes.txt', '');
+  assert.equal(rootCap, '[UniDrive|root] notes.txt');
+  assert.deepEqual(parseTelegramCaption(rootCap, 'fallback.txt'), {
+    folderPath: '',
+    fileName: 'notes.txt',
+  });
+
+  assert.deepEqual(parseTelegramCaption('legacy_video.mp4', 'legacy_video.mp4'), {
+    folderPath: null,
+    fileName: 'legacy_video.mp4',
+  });
+});
+
+test('Desktop auto-login signs directly into the primary workspace admin', async () => {
+  const autoRes = await fetch(`${baseUrl}/api/auth/desktop-auto`, { method: 'POST' });
+  assert.equal(autoRes.status, 200);
+  const body = await autoRes.json();
+  assert.equal(body.user.email, 'admin@example.com');
+  assert.equal(body.user.role, 'admin');
 });

@@ -467,10 +467,41 @@ export async function syncTelegramAccount(db, account) {
   return { total: 0, used, free: maxFileBytes };
 }
 
+export function formatTelegramCaption(fileName, folderPath = '') {
+  const cleanFolder = String(folderPath || '')
+    .replace(/[\[\]\r\n]/g, ' ')
+    .replace(/^\/+|\/+$/g, '')
+    .trim();
+  const tag = cleanFolder ? `[UniDrive|folder:${cleanFolder}]` : '[UniDrive|root]';
+  return `${tag} ${fileName || ''}`.slice(0, 1024);
+}
+
+export function parseTelegramCaption(caption = '', fallbackName = '') {
+  const text = String(caption || '').trim();
+  const folderMatch = text.match(/^\[UniDrive\|folder:([^\]]+)\]\s*(.*)$/s);
+  if (folderMatch) {
+    return {
+      folderPath: folderMatch[1].trim(),
+      fileName: folderMatch[2].trim() || fallbackName,
+    };
+  }
+  const rootMatch = text.match(/^\[UniDrive\|root\]\s*(.*)$/s);
+  if (rootMatch) {
+    return {
+      folderPath: '',
+      fileName: rootMatch[1].trim() || fallbackName,
+    };
+  }
+  return {
+    folderPath: null,
+    fileName: fallbackName || text,
+  };
+}
+
 export async function uploadToTelegram(
   db,
   account,
-  { tempFilePath, fileName, channelId = null, onProgress = null, onCooldown = null }
+  { tempFilePath, fileName, channelId = null, folderPath = '', onProgress = null, onCooldown = null }
 ) {
   const { Api } = await getGramJs();
   const client = await getTelegramClient(db, account);
@@ -490,7 +521,7 @@ export async function uploadToTelegram(
       client.sendFile(peer, {
         file: tempFilePath,
         forceDocument: true,
-        caption: fileName,
+        caption: formatTelegramCaption(fileName, folderPath),
         workers,
         progressCallback: onProgress
           ? (p) => {
@@ -670,7 +701,8 @@ export async function scanTelegramPoolAccount(db, account) {
       const nameAttr = (doc.attributes || []).find(
         (a) => a.className === 'DocumentAttributeFilename'
       );
-      const fileName = nameAttr?.fileName || msg.message || `telegram-file-${msg.id}`;
+      const parsed = parseTelegramCaption(msg.message, nameAttr?.fileName || `telegram-file-${msg.id}`);
+      const fileName = nameAttr?.fileName || parsed.fileName || `telegram-file-${msg.id}`;
 
       if (msg.message === '#UNIDRIVE_INDEX_V1' || fileName === 'unidrive-index.json') {
         if (msg.date >= latestSnapshotDate) {
@@ -691,6 +723,7 @@ export async function scanTelegramPoolAccount(db, account) {
         remoteFileId: `${channelPeerId}:${msg.id}`,
         channelPeerId,
         folderName,
+        folderPath: parsed.folderPath !== null ? parsed.folderPath : folderName || '',
         name: fileName,
         mimeType: doc.mimeType || 'application/octet-stream',
         size: Number(doc.size || 0),

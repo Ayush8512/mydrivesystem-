@@ -126,20 +126,23 @@ async function ensureNestedFolder(db, userId, baseFolderId, nestedSegments) {
   return currentParent;
 }
 
-async function resolveFolderTelegramChannelId(db, userId, folderId) {
+async function resolveFolderTelegramMeta(db, userId, folderId) {
   let cursor = folderId || null;
   const seen = new Set();
+  const names = [];
+  let channelId = null;
   while (cursor && !seen.has(cursor)) {
     seen.add(cursor);
     const folder = await db.get(
-      'SELECT parent_id, telegram_channel_id FROM folders WHERE id = ? AND user_id = ? AND trashed_at IS NULL',
+      'SELECT name, parent_id, telegram_channel_id FROM folders WHERE id = ? AND user_id = ? AND trashed_at IS NULL',
       [cursor, userId]
     );
     if (!folder) break;
-    if (folder.telegram_channel_id) return folder.telegram_channel_id;
+    names.unshift(folder.name);
+    if (!channelId && folder.telegram_channel_id) channelId = folder.telegram_channel_id;
     cursor = folder.parent_id;
   }
-  return null;
+  return { channelId, folderPath: names.join('/') };
 }
 
 async function deleteRemoteFile(db, fileWithAccount) {
@@ -749,11 +752,12 @@ export function createDriveRouter(db, uploadQueue = null) {
               mimeType: fileMeta.mimeType,
             });
           } else if (targetAccount.provider === 'telegram') {
-            const channelId = await resolveFolderTelegramChannelId(db, userId, folderId);
+            const { channelId, folderPath } = await resolveFolderTelegramMeta(db, userId, folderId);
             uploadResult = await uploadToTelegram(db, targetAccount, {
               tempFilePath: fileMeta.tempPath,
               fileName: fileMeta.name,
               channelId,
+              folderPath,
             });
           } else {
             uploadResult = await uploadToLocalSim(db, targetAccount, {

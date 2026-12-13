@@ -988,7 +988,8 @@ export function ExplorerView({
                               className="icon-btn"
                               title="Download"
                               href={`/api/drive/files/${file.id}/download`}
-                              download
+                              download={file.name}
+                              onClick={(e) => e.stopPropagation()}
                             >
                               <Download size={15} />
                             </a>
@@ -1198,7 +1199,10 @@ export function ExplorerView({
             const a = document.createElement('a');
             a.href = `/api/drive/files/${file.id}/download`;
             a.download = file.name;
+            a.style.display = 'none';
+            document.body.appendChild(a);
             a.click();
+            a.remove();
           }}
           onRenameItem={({ kind, item }) =>
             kind === 'folder' ? onRenameFolder(item) : onRenameFile(item)

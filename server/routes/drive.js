@@ -832,14 +832,25 @@ export function createDriveRouter(db, uploadQueue = null) {
             ? await getTelegramDownloadStream(db, account, row.remote_file_id)
             : getLocalSimDownloadStream(account, row.remote_file_id);
 
+      const asciiFallback = String(row.name || 'download')
+        .replace(/[^\x20-\x7E]/g, '_')
+        .replace(/["\\]/g, '_');
       res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
-      res.setHeader('Content-Length', String(row.size));
+      if (Number(row.size) > 0) {
+        res.setHeader('Content-Length', String(row.size));
+      }
       res.setHeader(
         'Content-Disposition',
-        `${disposition}; filename*=UTF-8''${encodeURIComponent(row.name)}`
+        `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(row.name)}`
       );
 
-      stream.on('error', next);
+      res.on('close', () => {
+        if (typeof stream.destroy === 'function') stream.destroy();
+      });
+      stream.on('error', (err) => {
+        if (!res.headersSent) next(err);
+        else res.destroy(err);
+      });
       stream.pipe(res);
     } catch (err) {
       next(err);

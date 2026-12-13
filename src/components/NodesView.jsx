@@ -123,10 +123,10 @@ export function NodesView({
         <div className="row-gap" style={{ flexWrap: 'wrap' }}>
           <button
             className="btn btn-primary"
-            onClick={telegramConfigured ? onConnectTelegram : onGoToSettings}
+            onClick={onConnectTelegram}
           >
             <Send size={15} />
-            {telegramConfigured ? 'Connect Telegram (Unlimited)' : 'Set Up Telegram API'}
+            Connect Telegram (Unlimited)
           </button>
 
           <button
@@ -170,7 +170,7 @@ export function NodesView({
           <div className="row-gap" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
             <button
               className="btn btn-primary"
-              onClick={telegramConfigured ? onConnectTelegram : onGoToSettings}
+              onClick={onConnectTelegram}
             >
               <Send size={15} />
               Connect Telegram Storage

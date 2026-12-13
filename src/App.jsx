@@ -205,6 +205,22 @@ export function App() {
   }, [authState.user, authState.desktopAvailable, tab, syncStatus?.enabled, refreshSyncStatus]);
 
   useEffect(() => {
+    function onDownloadEvent(event) {
+      const { fileName, state } = event.detail || {};
+      if (!fileName) return;
+      if (state === 'started') {
+        notify(`Downloading "${fileName}" to Downloads...`, 'info');
+      } else if (state === 'completed') {
+        notify(`Saved "${fileName}" to Downloads folder`, 'success');
+      } else if (state === 'interrupted') {
+        notify(`Download interrupted for "${fileName}"`, 'error');
+      }
+    }
+    window.addEventListener('unidrive-download', onDownloadEvent);
+    return () => window.removeEventListener('unidrive-download', onDownloadEvent);
+  }, [notify]);
+
+  useEffect(() => {
     function onOAuthMessage(event) {
       if (event.data?.type !== 'unidrive-oauth') return;
       if (event.data.success) {
@@ -676,15 +692,16 @@ export function App() {
           </div>
           <button
             className="sidebar-cta-link"
-            onClick={() => {
-              if (settings?.isTelegramConfigured) {
-                setTelegramModalOpen(true);
-              } else {
-                handleConnectGoogle();
-              }
-            }}
+            onClick={() => setTelegramModalOpen(true)}
           >
-            {settings?.isTelegramConfigured ? '+ Connect Telegram' : '+ Add Drive'}
+            + Connect Telegram
+          </button>
+          <button
+            className="sidebar-cta-link"
+            style={{ marginTop: 6 }}
+            onClick={handleConnectGoogle}
+          >
+            + Connect Google Drive
           </button>
         </div>
 
@@ -1214,6 +1231,12 @@ export function App() {
       {detailsFile && <FileDetailsModal file={detailsFile} onClose={() => setDetailsFile(null)} />}
       {telegramModalOpen && (
         <TelegramLoginModal
+          telegramConfigured={Boolean(settings?.isTelegramConfigured)}
+          isAdmin={authState.user?.role === 'admin'}
+          onSaveApiCreds={async (creds) => {
+            const updated = await api.saveSettings(creds);
+            setSettings(updated);
+          }}
           onClose={() => setTelegramModalOpen(false)}
           onSendCode={(phone) => api.sendTelegramCode(phone)}
           onVerify={async (payload) => {

@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } = require('electron');
@@ -127,6 +128,38 @@ function createWindow() {
   });
 
   mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SPLASH_HTML)}`);
+
+  const notifyRendererDownload = (detail) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents
+      .executeJavaScript(
+        `window.dispatchEvent(new CustomEvent('unidrive-download', { detail: ${JSON.stringify(detail)} }))`
+      )
+      .catch(() => {});
+  };
+
+  mainWindow.webContents.session.on('will-download', (_event, item) => {
+    const rawName = path.basename(item.getFilename() || 'download');
+    const downloadsDir = app.getPath('downloads');
+    fs.mkdirSync(downloadsDir, { recursive: true });
+    const ext = path.extname(rawName);
+    const stem = ext ? rawName.slice(0, -ext.length) : rawName;
+    let candidate = path.join(downloadsDir, rawName);
+    let idx = 1;
+    while (fs.existsSync(candidate)) {
+      candidate = path.join(downloadsDir, `${stem} (${idx++})${ext}`);
+    }
+    item.setSavePath(candidate);
+    notifyRendererDownload({ fileName: path.basename(candidate), state: 'started', savePath: candidate });
+
+    item.once('done', (_e, state) => {
+      notifyRendererDownload({
+        fileName: path.basename(candidate),
+        state,
+        savePath: candidate,
+      });
+    });
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Allow Google OAuth popup inside Electron so postMessage to window.opener works smoothly

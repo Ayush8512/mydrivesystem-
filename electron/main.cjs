@@ -2,6 +2,10 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } = require('electron');
 
+// Prevent GPU/Dawn compositor blank-white-window glitches on Windows hybrid graphics
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+
 const APP_ROOT = path.resolve(__dirname, '..');
 let mainWindow = null;
 let tray = null;
@@ -9,6 +13,8 @@ let httpServer = null;
 let expressApp = null;
 let serverPort = Number(process.env.PORT || 4000);
 let isQuitting = false;
+
+const SPLASH_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>UniDrive — Starting...</title><style>body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#f5f7fb;font-family:Segoe UI,system-ui,sans-serif;color:#1e293b}.spinner{width:40px;height:40px;border:3px solid #cbd5e1;border-top-color:#1a73e8;border-radius:50%;animation:s .8s linear infinite;margin-bottom:16px}@keyframes s{to{transform:rotate(360deg)}}h2{margin:0 0 6px;font-size:18px;font-weight:600}p{margin:0;font-size:13px;color:#64748b}</style></head><body><div class="spinner"></div><h2>Starting UniDrive Pool...</h2><p>Loading your connected drives & local sync engine</p></body></html>`;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -23,10 +29,13 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
+    createWindow();
+    createTray();
     try {
       await startBackend();
-      createWindow();
-      createTray();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        await loadAppUrl();
+      }
     } catch (err) {
       dialog.showErrorBox(
         'UniDrive Startup Error',
@@ -64,6 +73,20 @@ async function startBackend() {
   });
 }
 
+async function loadAppUrl() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  let targetUrl = `http://localhost:${serverPort}`;
+  try {
+    const res = await fetch(`${targetUrl}/api/health`, {
+      signal: AbortSignal.timeout(800),
+    });
+    if (!res.ok) targetUrl = `http://127.0.0.1:${serverPort}`;
+  } catch {
+    targetUrl = `http://127.0.0.1:${serverPort}`;
+  }
+  await mainWindow.loadURL(targetUrl);
+}
+
 function createWindow() {
   const startHidden = process.argv.includes('--hidden');
   const iconPath = path.join(APP_ROOT, 'build', 'icon.png');
@@ -73,6 +96,7 @@ function createWindow() {
     minWidth: 920,
     minHeight: 620,
     show: !startHidden,
+    backgroundColor: '#f5f7fb',
     title: 'UniDrive — Unified Google Drive Pool',
     icon: iconPath,
     autoHideMenuBar: true,
@@ -92,12 +116,18 @@ function createWindow() {
     }
     mainWindow.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(
-        `<body style="font-family:Segoe UI,sans-serif;padding:32px"><h2>UniDrive failed to load</h2><p>${errorCode}: ${errorDescription}</p><button onclick="location.href='http://127.0.0.1:${serverPort}'">Retry</button></body>`
+        `<body style="font-family:Segoe UI,sans-serif;padding:32px;background:#f5f7fb"><h2>UniDrive failed to load</h2><p>${errorCode}: ${errorDescription}</p><button onclick="location.href='http://127.0.0.1:${serverPort}'">Retry</button></body>`
       )}`
     );
   });
 
-  mainWindow.loadURL(`http://localhost:${serverPort}`);
+  mainWindow.webContents.on('render-process-gone', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && httpServer) {
+      loadAppUrl().catch(() => {});
+    }
+  });
+
+  mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SPLASH_HTML)}`);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Allow Google OAuth popup inside Electron so postMessage to window.opener works smoothly

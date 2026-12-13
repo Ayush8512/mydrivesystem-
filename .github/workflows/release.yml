@@ -35,6 +35,9 @@ jobs:
           node scripts/generate-icon.js
 
       - name: Build Windows NSIS installer
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npx electron-builder --win --x64 --publish never
 
       - name: Upload installer artifact (SignPath-ready)

@@ -421,6 +421,19 @@ export function App() {
     }
   }
 
+  async function handleMoveFilesToFolder(fileIds, targetFolderId, onDone) {
+    try {
+      for (const id of fileIds) {
+        await api.updateFile(id, { folderId: targetFolderId || null });
+      }
+      if (onDone) onDone();
+      notify(`Moved ${fileIds.length} file(s)`, 'success');
+      refreshItems();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  }
+
   async function handleBulkTrashFiles(fileIds, onDone) {
     try {
       for (const id of fileIds) {
@@ -716,7 +729,12 @@ export function App() {
               }
               onMoveFile={(file) => openMoveModal(file, 'file')}
               onBulkMoveFiles={openBulkMoveModal}
+              onMoveFilesToFolder={handleMoveFilesToFolder}
               onBulkTrashFiles={handleBulkTrashFiles}
+              onCopyText={(txt) => {
+                navigator.clipboard.writeText(txt);
+                notify(`Copied "${txt}"`, 'success');
+              }}
               onToggleStarFile={async (file) => {
                 await api.updateFile(file.id, { starred: !file.starred });
                 refreshItems();

@@ -123,23 +123,6 @@ export function App() {
     setSyncStatus(data);
   }, [authState.user, authState.desktopAvailable]);
 
-  const refreshUploadQueue = useCallback(async () => {
-    if (!authState.user) return;
-    const { jobs } = await api.getUploadQueue();
-    let newlyCompleted = false;
-    for (const job of jobs) {
-      if (job.status === 'done' && !seenDoneJobsRef.current.has(job.id)) {
-        seenDoneJobsRef.current.add(job.id);
-        newlyCompleted = true;
-      }
-    }
-    setQueueJobs(jobs);
-    if (newlyCompleted) {
-      refreshOverview().catch(() => {});
-      refreshItems();
-    }
-  }, [authState.user, refreshOverview, refreshItems]);
-
   const refreshItems = useCallback(async () => {
     if (!authState.user || !isExplorerTab) return;
     setLoadingItems(true);
@@ -157,6 +140,23 @@ export function App() {
       setLoadingItems(false);
     }
   }, [authState.user, isExplorerTab, explorerView, folderId, search, accountFilter, notify]);
+
+  const refreshUploadQueue = useCallback(async () => {
+    if (!authState.user) return;
+    const { jobs } = await api.getUploadQueue();
+    let newlyCompleted = false;
+    for (const job of jobs) {
+      if (job.status === 'done' && !seenDoneJobsRef.current.has(job.id)) {
+        seenDoneJobsRef.current.add(job.id);
+        newlyCompleted = true;
+      }
+    }
+    setQueueJobs(jobs);
+    if (newlyCompleted) {
+      refreshOverview().catch(() => {});
+      refreshItems();
+    }
+  }, [authState.user, refreshOverview, refreshItems]);
 
   useEffect(() => {
     if (!authState.user) return;

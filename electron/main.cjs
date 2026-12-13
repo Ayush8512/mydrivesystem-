@@ -1,6 +1,6 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } = require('electron');
 
 const APP_ROOT = path.resolve(__dirname, '..');
 let mainWindow = null;
@@ -12,13 +12,27 @@ let isQuitting = false;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  app.exit(0);
 } else {
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    try {
+      await startBackend();
+      createWindow();
+      createTray();
+    } catch (err) {
+      dialog.showErrorBox(
+        'UniDrive Startup Error',
+        err?.stack || err?.message || 'Failed to start UniDrive backend.'
+      );
+      app.exit(1);
     }
   });
 }
@@ -68,13 +82,29 @@ function createWindow() {
     },
   });
 
+  let retried127 = false;
+  mainWindow.webContents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL) => {
+    if (errorCode === -3) return; // ERR_ABORTED
+    if (!retried127 && validatedURL.includes('://localhost:')) {
+      retried127 = true;
+      mainWindow.loadURL(`http://127.0.0.1:${serverPort}`);
+      return;
+    }
+    mainWindow.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(
+        `<body style="font-family:Segoe UI,sans-serif;padding:32px"><h2>UniDrive failed to load</h2><p>${errorCode}: ${errorDescription}</p><button onclick="location.href='http://127.0.0.1:${serverPort}'">Retry</button></body>`
+      )}`
+    );
+  });
+
   mainWindow.loadURL(`http://localhost:${serverPort}`);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Allow Google OAuth popup inside Electron so postMessage to window.opener works smoothly
     if (
       url.startsWith('https://accounts.google.com') ||
-      url.startsWith(`http://localhost:${serverPort}`)
+      url.startsWith(`http://localhost:${serverPort}`) ||
+      url.startsWith(`http://127.0.0.1:${serverPort}`)
     ) {
       return {
         action: 'allow',
@@ -149,12 +179,6 @@ function createTray() {
     }
   });
 }
-
-app.whenReady().then(async () => {
-  await startBackend();
-  createWindow();
-  createTray();
-});
 
 app.on('before-quit', async () => {
   isQuitting = true;

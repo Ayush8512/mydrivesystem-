@@ -3,19 +3,17 @@ import express from 'express';
 import { encryptJson } from '../crypto.js';
 import { requireAuth } from '../auth.js';
 import { getPoolSummary } from '../allocator.js';
+import { recoverAccountCatalog } from '../recovery.js';
 import {
   buildAuthUrl,
   ensurePoolFolder,
   exchangeCodeForProfileAndQuota,
-  listGooglePoolFiles,
-  loadGoogleIndexSnapshot,
   saveGoogleIndexSnapshot,
   syncGoogleQuota,
 } from '../providers/googleDrive.js';
 import {
   disconnectTelegramClient,
   saveTelegramIndexSnapshot,
-  scanTelegramPoolAccount,
   startTelegramLogin,
   syncTelegramAccount,
   verifyTelegramLogin,
@@ -129,7 +127,19 @@ export function createAccountsRouter(db) {
       const acc = await db.get('SELECT * FROM accounts WHERE id = ?', [accountId]);
       await ensurePoolFolder(db, acc);
 
-      return res.send(renderCallbackHtml(true, `Connected ${profile.email} to UniDrive Pool!`));
+      let recoveredMsg = '';
+      try {
+        const rec = await recoverAccountCatalog(db, pending.userId, acc);
+        if (rec.recoveredFiles > 0 || rec.recoveredFolders > 0) {
+          recoveredMsg = ` (Auto-recovered ${rec.recoveredFolders} folder(s) & ${rec.recoveredFiles} file(s))`;
+        }
+      } catch {
+        // Non-fatal auto-recovery failure during initial connect
+      }
+
+      return res.send(
+        renderCallbackHtml(true, `Connected ${profile.email} to UniDrive Pool!${recoveredMsg}`)
+      );
     } catch (err) {
       return res.status(500).send(renderCallbackHtml(false, err.message || 'OAuth callback failed.'));
     }
@@ -155,7 +165,26 @@ export function createAccountsRouter(db) {
       if (result.needsPassword) {
         return res.json({ needsPassword: true });
       }
-      res.json({ ...result, pool: await getPoolSummary(db, req.user.id) });
+
+      let recoveredFolders = 0;
+      let recoveredFiles = 0;
+      try {
+        const acc = await db.get('SELECT * FROM accounts WHERE id = ?', [result.accountId]);
+        if (acc) {
+          const rec = await recoverAccountCatalog(db, req.user.id, acc);
+          recoveredFolders = rec.recoveredFolders;
+          recoveredFiles = rec.recoveredFiles;
+        }
+      } catch {
+        // Non-fatal if auto-recovery scan hits flood wait or transient error
+      }
+
+      res.json({
+        ...result,
+        recoveredFolders,
+        recoveredFiles,
+        pool: await getPoolSummary(db, req.user.id),
+      });
     } catch (err) {
       next(err);
     }
@@ -339,172 +368,10 @@ export function createAccountsRouter(db) {
       ]);
       if (!acc) return res.status(404).json({ error: 'Account not found' });
 
-      let snapshot = null;
-      let recoveredFolders = 0;
-      let recoveredFiles = 0;
-
-      const existingFilesRows = await db.all(
-        'SELECT remote_file_id FROM files WHERE user_id = ? AND account_id = ?',
-        [userId, acc.id]
-      );
-      const knownRemoteIds = new Set(existingFilesRows.map((r) => r.remote_file_id));
-
-      const existingFoldersRows = await db.all('SELECT * FROM folders WHERE user_id = ?', [userId]);
-      const knownFolderIds = new Set(existingFoldersRows.map((r) => r.id));
-
-      async function applySnapshot(snap) {
-        if (!snap) return;
-        // Restore folders top-down
-        const pending = [...(snap.folders || [])];
-        let progress = true;
-        while (pending.length > 0 && progress) {
-          progress = false;
-          for (let i = pending.length - 1; i >= 0; i--) {
-            const fl = pending[i];
-            if (!fl.parent_id || knownFolderIds.has(fl.parent_id)) {
-              if (!knownFolderIds.has(fl.id)) {
-                await db.run(
-                  `INSERT INTO folders (id, user_id, parent_id, name, telegram_channel_id, starred, trashed_at, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                  [
-                    fl.id,
-                    userId,
-                    fl.parent_id || null,
-                    fl.name,
-                    fl.telegram_channel_id || null,
-                    fl.starred ? 1 : 0,
-                    fl.trashed_at || null,
-                    fl.created_at || new Date().toISOString(),
-                    fl.updated_at || new Date().toISOString(),
-                  ]
-                );
-                knownFolderIds.add(fl.id);
-                recoveredFolders++;
-              }
-              pending.splice(i, 1);
-              progress = true;
-            }
-          }
-        }
-
-        // Restore files matching this account
-        for (const f of snap.files || []) {
-          if (
-            f.account_provider === acc.provider &&
-            f.account_email === acc.email &&
-            !knownRemoteIds.has(f.remote_file_id)
-          ) {
-            const folderId = f.folder_id && knownFolderIds.has(f.folder_id) ? f.folder_id : null;
-            await db.run(
-              `INSERT INTO files (id, user_id, folder_id, name, mime_type, size, account_id, remote_file_id, checksum_sha256, starred, trashed_at, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                crypto.randomUUID(),
-                userId,
-                folderId,
-                f.name,
-                f.mime_type || 'application/octet-stream',
-                Number(f.size || 0),
-                acc.id,
-                f.remote_file_id,
-                f.checksum_sha256 || null,
-                f.starred ? 1 : 0,
-                f.trashed_at || null,
-                f.created_at || new Date().toISOString(),
-                f.updated_at || new Date().toISOString(),
-              ]
-            );
-            knownRemoteIds.add(f.remote_file_id);
-            recoveredFiles++;
-          }
-        }
-      }
-
-      if (acc.provider === 'telegram') {
-        const scan = await scanTelegramPoolAccount(db, acc);
-        snapshot = scan.latestSnapshot;
-        await applySnapshot(snapshot);
-
-        // Also import any channel folders/files not covered by snapshot
-        const channelToFolderId = new Map();
-        const refreshedFolders = await db.all('SELECT * FROM folders WHERE user_id = ?', [userId]);
-        for (const f of refreshedFolders) {
-          if (f.telegram_channel_id) channelToFolderId.set(f.telegram_channel_id, f.id);
-        }
-
-        for (const ch of scan.discoveredChannels) {
-          if (!channelToFolderId.has(ch.channelPeerId)) {
-            const id = crypto.randomUUID();
-            const now = new Date().toISOString();
-            await db.run(
-              `INSERT INTO folders (id, user_id, parent_id, name, telegram_channel_id, created_at, updated_at)
-               VALUES (?, ?, NULL, ?, ?, ?, ?)`,
-              [id, userId, ch.folderName, ch.channelPeerId, now, now]
-            );
-            channelToFolderId.set(ch.channelPeerId, id);
-            recoveredFolders++;
-          }
-        }
-
-        for (const df of scan.discoveredFiles) {
-          if (knownRemoteIds.has(df.remoteFileId)) continue;
-          const folderId = channelToFolderId.get(df.channelPeerId) || null;
-          await db.run(
-            `INSERT INTO files (id, user_id, folder_id, name, mime_type, size, account_id, remote_file_id, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              crypto.randomUUID(),
-              userId,
-              folderId,
-              df.name,
-              df.mimeType,
-              df.size,
-              acc.id,
-              df.remoteFileId,
-              df.createdAt,
-              df.createdAt,
-            ]
-          );
-          knownRemoteIds.add(df.remoteFileId);
-          recoveredFiles++;
-        }
-
-        await syncTelegramAccount(db, acc);
-      } else if (acc.provider === 'google') {
-        snapshot = await loadGoogleIndexSnapshot(db, acc).catch(() => null);
-        await applySnapshot(snapshot);
-
-        const remoteFiles = await listGooglePoolFiles(db, acc);
-        for (const rf of remoteFiles) {
-          if (knownRemoteIds.has(rf.remoteFileId)) continue;
-          await db.run(
-            `INSERT INTO files (id, user_id, folder_id, name, mime_type, size, account_id, remote_file_id, created_at, updated_at)
-             VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              crypto.randomUUID(),
-              userId,
-              rf.name,
-              rf.mimeType,
-              rf.size,
-              acc.id,
-              rf.remoteFileId,
-              rf.createdAt,
-              rf.createdAt,
-            ]
-          );
-          knownRemoteIds.add(rf.remoteFileId);
-          recoveredFiles++;
-        }
-        await syncGoogleQuota(db, acc);
-      } else {
-        return res.status(400).json({ error: 'Recovery is only for Google Drive and Telegram nodes.' });
-      }
-
+      const rec = await recoverAccountCatalog(db, userId, acc);
       res.json({
         ok: true,
-        recoveredFolders,
-        recoveredFiles,
-        usedSnapshot: Boolean(snapshot),
+        ...rec,
         pool: await getPoolSummary(db, userId),
       });
     } catch (err) {

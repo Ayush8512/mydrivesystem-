@@ -410,3 +410,23 @@ test('Serves and caches image thumbnails and cleans up on permanent delete', asy
     headers: authHeaders(adminCookie),
   });
 });
+
+test('Cloud backup and recovery endpoints validate active cloud providers', async () => {
+  const backupRes = await fetch(`${baseUrl}/api/accounts/backup-cloud`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(backupRes.status, 400);
+
+  const overview = await (
+    await fetch(`${baseUrl}/api/overview`, { headers: authHeaders(adminCookie) })
+  ).json();
+  const simAcc = overview.accounts[0];
+  assert.ok(simAcc);
+
+  const recoverRes = await fetch(`${baseUrl}/api/accounts/${simAcc.id}/recover`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(recoverRes.status, 400);
+});

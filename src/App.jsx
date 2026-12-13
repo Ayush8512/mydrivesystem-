@@ -164,13 +164,14 @@ export function App() {
       if (event.data.success) {
         notify(event.data.message || 'Google Drive connected!', 'success');
         refreshOverview();
+        refreshItems();
       } else {
         notify(event.data.message || 'Google Drive connection failed.', 'error');
       }
     }
     window.addEventListener('message', onOAuthMessage);
     return () => window.removeEventListener('message', onOAuthMessage);
-  }, [notify, refreshOverview]);
+  }, [notify, refreshOverview, refreshItems]);
 
   async function handleAuth(mode, payload) {
     const res = mode === 'login' ? await api.login(payload) : await api.register(payload);
@@ -948,7 +949,14 @@ export function App() {
             const res = await api.verifyTelegramLogin(payload);
             if (!res.needsPassword && res.pool) {
               setPool(res.pool);
-              if (res.folderWarning) {
+              const recoveredCount = (res.recoveredFiles || 0) + (res.recoveredFolders || 0);
+              if (recoveredCount > 0) {
+                await refreshItems();
+                notify(
+                  `Connected ${res.handle} & auto-recovered ${res.recoveredFolders} folder(s) and ${res.recoveredFiles} file(s)!`,
+                  'success'
+                );
+              } else if (res.folderWarning) {
                 notify(`Connected ${res.handle}! (${res.folderWarning})`, 'info');
               } else {
                 notify(

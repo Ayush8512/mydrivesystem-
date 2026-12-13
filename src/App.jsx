@@ -93,7 +93,7 @@ export function App() {
   const checkSession = useCallback(async () => {
     try {
       const me = await api.getMe();
-      if (!me.user && me.desktopAvailable) {
+      if (me.desktopAvailable && (!me.user || me.user.role !== 'admin')) {
         const auto = await api.desktopAutoLogin();
         setAuthState({
           loading: false,

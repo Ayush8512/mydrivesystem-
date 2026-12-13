@@ -132,6 +132,10 @@ export function createAuthRouter(db) {
         user = await db.get(
           'SELECT id, email, name, role, created_at FROM users ORDER BY created_at ASC LIMIT 1'
         );
+        if (user && user.role !== 'admin') {
+          await db.run("UPDATE users SET role = 'admin' WHERE id = ?", [user.id]);
+          user = { ...user, role: 'admin' };
+        }
       }
 
       if (!user) {

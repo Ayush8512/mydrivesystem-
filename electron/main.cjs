@@ -109,6 +109,18 @@ function createTray() {
       },
     },
     {
+      label: 'Open Drive in File Explorer',
+      click: async () => {
+        try {
+          const status = await expressApp?.locals?.syncEngine?.getStatus();
+          const target = status?.isMounted ? `${status.driveLetter}\\` : status?.folderPath;
+          if (target) shell.openPath(target);
+        } catch {
+          // ignore
+        }
+      },
+    },
+    {
       label: 'Sync Now',
       click: () => {
         expressApp?.locals?.syncEngine?.syncOnce().catch(() => {});

@@ -28,9 +28,10 @@ export function createSyncRouter(db, syncEngine) {
 
   router.put('/settings', async (req, res, next) => {
     try {
-      const { enabled, folderPath, driveLetter, intervalSec } = req.body || {};
+      const { enabled, autoMount, folderPath, driveLetter, intervalSec } = req.body || {};
       await saveSyncSettings(db, {
         enabled,
+        autoMount,
         folderPath,
         driveLetter,
         intervalSec,
@@ -62,8 +63,9 @@ export function createSyncRouter(db, syncEngine) {
     }
   });
 
-  router.post('/mount', async (_req, res, next) => {
+  router.post('/mount', async (req, res, next) => {
     try {
+      await saveSyncSettings(db, { autoMount: true, userId: req.user.id });
       const settings = await getSyncSettings(db);
       await mountWindowsDrive(settings.driveLetter, settings.folderPath);
       res.json(await syncEngine.getStatus());
@@ -74,6 +76,7 @@ export function createSyncRouter(db, syncEngine) {
 
   router.post('/unmount', async (_req, res, next) => {
     try {
+      await saveSyncSettings(db, { autoMount: false });
       const settings = await getSyncSettings(db);
       await unmountWindowsDrive(settings.driveLetter);
       res.json(await syncEngine.getStatus());
@@ -84,12 +87,13 @@ export function createSyncRouter(db, syncEngine) {
 
   router.post('/open-folder', async (_req, res, next) => {
     try {
-      const settings = await getSyncSettings(db);
-      fs.mkdirSync(settings.folderPath, { recursive: true });
+      const status = await syncEngine.getStatus();
+      fs.mkdirSync(status.folderPath, { recursive: true });
+      const target = status.isMounted ? `${status.driveLetter}\\` : status.folderPath;
       if (process.platform === 'win32') {
-        execFile('explorer.exe', [settings.folderPath], () => {});
+        execFile('explorer.exe', [target], () => {});
       }
-      res.json({ opened: settings.folderPath });
+      res.json({ opened: target });
     } catch (err) {
       next(err);
     }

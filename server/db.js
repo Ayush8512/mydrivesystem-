@@ -297,6 +297,7 @@ export async function getSyncSettings(db) {
 
   return {
     enabled: map.sync_enabled === 'true',
+    autoMount: map.sync_auto_mount === 'true',
     folderPath: map.sync_folder_path || DEFAULT_SYNC_DIR,
     driveLetter: map.sync_drive_letter || 'U:',
     intervalSec: Math.max(3, Number(map.sync_interval_sec || 6)),
@@ -312,6 +313,9 @@ export async function saveSyncSettings(db, updates) {
 
   if (typeof updates.enabled === 'boolean') {
     await db.run(upsertSql, ['sync_enabled', String(updates.enabled)]);
+  }
+  if (typeof updates.autoMount === 'boolean') {
+    await db.run(upsertSql, ['sync_auto_mount', String(updates.autoMount)]);
   }
   if (typeof updates.folderPath === 'string' && updates.folderPath.trim() !== '') {
     await db.run(upsertSql, ['sync_folder_path', updates.folderPath.trim()]);

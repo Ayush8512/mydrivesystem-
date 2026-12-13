@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
+import { ROOT_DIR } from './config.js';
 import { getOAuthSettings, getSyncSettings } from './db.js';
 import { adjustAccountQuotaOptimistic, selectTargetAccount } from './allocator.js';
 import {
@@ -209,6 +210,42 @@ export async function getSubstMounts() {
   }
 }
 
+async function applyDriveBranding(cleanDrive) {
+  if (process.platform !== 'win32') return;
+  const letter = cleanDrive.replace(':', '').toUpperCase();
+  const regKey = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\DriveIcons\\${letter}`;
+  const icoPath = path.join(ROOT_DIR, 'build', 'icon.ico');
+
+  try {
+    await execFileAsync('reg', ['add', `${regKey}\\DefaultLabel`, '/ve', '/d', 'UniDrive', '/f']);
+    if (fs.existsSync(icoPath)) {
+      await execFileAsync('reg', [
+        'add',
+        `${regKey}\\DefaultIcon`,
+        '/ve',
+        '/d',
+        `${icoPath},0`,
+        '/f',
+      ]);
+    }
+    // Notify Windows Explorer to refresh This PC drive icon & label immediately
+    await execFileAsync('powershell', [
+      '-NoProfile',
+      '-Command',
+      'Add-Type -Namespace Win32 -Name Shell -MemberDefinition "[System.Runtime.InteropServices.DllImport(\\"shell32.dll\\")] public static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);"; [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)',
+    ]).catch(() => {});
+  } catch {
+    // Non-fatal if registry branding cannot be applied
+  }
+}
+
+async function clearDriveBranding(cleanDrive) {
+  if (process.platform !== 'win32') return;
+  const letter = cleanDrive.replace(':', '').toUpperCase();
+  const regKey = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\DriveIcons\\${letter}`;
+  await execFileAsync('reg', ['delete', regKey, '/f']).catch(() => {});
+}
+
 export async function mountWindowsDrive(driveLetter, folderPath) {
   if (process.platform !== 'win32') {
     throw new Error('Windows drive mounting is only supported on Windows.');
@@ -222,6 +259,7 @@ export async function mountWindowsDrive(driveLetter, folderPath) {
   const mounts = await getSubstMounts();
   if (mounts[cleanDrive]) {
     if (path.resolve(mounts[cleanDrive]) === path.resolve(folderPath)) {
+      await applyDriveBranding(cleanDrive);
       return { driveLetter: cleanDrive, folderPath };
     }
     await execFileAsync('subst', [cleanDrive, '/D']);
@@ -230,6 +268,7 @@ export async function mountWindowsDrive(driveLetter, folderPath) {
   }
 
   await execFileAsync('subst', [cleanDrive, folderPath]);
+  await applyDriveBranding(cleanDrive);
   return { driveLetter: cleanDrive, folderPath };
 }
 
@@ -240,6 +279,7 @@ export async function unmountWindowsDrive(driveLetter) {
   if (mounts[cleanDrive]) {
     await execFileAsync('subst', [cleanDrive, '/D']);
   }
+  await clearDriveBranding(cleanDrive);
 }
 
 export class DesktopSyncEngine {
@@ -266,6 +306,9 @@ export class DesktopSyncEngine {
   async start() {
     this.stop();
     const settings = await getSyncSettings(this.db);
+    if (settings.autoMount && process.platform === 'win32') {
+      mountWindowsDrive(settings.driveLetter, settings.folderPath).catch(() => {});
+    }
     if (!settings.enabled) return;
 
     this.timer = setInterval(() => {

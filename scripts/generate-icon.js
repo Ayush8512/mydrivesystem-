@@ -101,4 +101,23 @@ const png = Buffer.concat([
 const outDir = path.join(process.cwd(), 'build');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'icon.png'), png);
-console.log('Generated build/icon.png');
+
+// Wrap 256x256 PNG inside a standard Windows ICO container (supported by Vista+)
+const icoHeader = Buffer.alloc(6);
+icoHeader.writeUInt16LE(0, 0); // reserved
+icoHeader.writeUInt16LE(1, 2); // type: 1 = icon
+icoHeader.writeUInt16LE(1, 4); // count: 1 image
+
+const icoEntry = Buffer.alloc(16);
+icoEntry[0] = 0; // width: 0 means 256
+icoEntry[1] = 0; // height: 0 means 256
+icoEntry[2] = 0; // color count
+icoEntry[3] = 0; // reserved
+icoEntry.writeUInt16LE(1, 4); // color planes
+icoEntry.writeUInt16LE(32, 6); // bits per pixel
+icoEntry.writeUInt32LE(png.length, 8); // image byte size
+icoEntry.writeUInt32LE(22, 12); // offset (6 + 16)
+
+const ico = Buffer.concat([icoHeader, icoEntry, png]);
+fs.writeFileSync(path.join(outDir, 'icon.ico'), ico);
+console.log('Generated build/icon.png and build/icon.ico');

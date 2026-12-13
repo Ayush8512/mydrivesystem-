@@ -23,6 +23,7 @@ export function DesktopSyncView({
   const [folderPath, setFolderPath] = useState(syncStatus?.folderPath || '');
   const [driveLetter, setDriveLetter] = useState(syncStatus?.driveLetter || 'U:');
   const [intervalSec, setIntervalSec] = useState(syncStatus?.intervalSec || 6);
+  const [autoMount, setAutoMount] = useState(Boolean(syncStatus?.autoMount));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -30,6 +31,7 @@ export function DesktopSyncView({
       setFolderPath(syncStatus.folderPath || '');
       setDriveLetter(syncStatus.driveLetter || 'U:');
       setIntervalSec(syncStatus.intervalSec || 6);
+      setAutoMount(Boolean(syncStatus.autoMount));
     }
   }, [syncStatus]);
 
@@ -41,6 +43,7 @@ export function DesktopSyncView({
         folderPath,
         driveLetter,
         intervalSec: Number(intervalSec),
+        autoMount,
       });
     } finally {
       setSaving(false);
@@ -177,6 +180,17 @@ export function DesktopSyncView({
                 <option value={60}>Every 60s</option>
               </select>
             </div>
+          </div>
+
+          <div className="row-gap">
+            <label className="checkbox-row" style={{ marginTop: 0 }}>
+              <input
+                type="checkbox"
+                checked={autoMount}
+                onChange={(e) => setAutoMount(e.target.checked)}
+              />
+              <span>Auto-mount {driveLetter}\ in This PC whenever UniDrive starts</span>
+            </label>
           </div>
 
           <div className="row-gap">

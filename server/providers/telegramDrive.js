@@ -1,10 +1,23 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { TelegramClient, Api } from 'telegram';
-import { StringSession } from 'telegram/sessions/index.js';
 import { decryptJson, encryptJson } from '../crypto.js';
 import { getOAuthSettings } from '../db.js';
+
+let _gramJsPromise = null;
+async function getGramJs() {
+  if (!_gramJsPromise) {
+    _gramJsPromise = Promise.all([
+      import('telegram'),
+      import('telegram/sessions/index.js'),
+    ]).then(([tg, sessions]) => ({
+      TelegramClient: tg.TelegramClient,
+      Api: tg.Api,
+      StringSession: sessions.StringSession,
+    }));
+  }
+  return _gramJsPromise;
+}
 
 const TG_FOLDER_TITLE = 'UniDrive';
 const TG_ROOT_CHANNEL_TITLE = 'UniDrive - Root';
@@ -118,11 +131,12 @@ function getFilterTitleText(filter) {
   return filter.title.text || '';
 }
 
-function makeFilterTitle(text) {
+function makeFilterTitle(Api, text) {
   return new Api.TextWithEntities({ text, entities: [] });
 }
 
 async function addChannelToUniDriveFolder(client, channelPeerId) {
+  const { Api } = await getGramJs();
   const inputPeer = await client.getInputEntity(channelPeerId);
   const res = await client.invoke(new Api.messages.GetDialogFilters());
   const filters = Array.isArray(res) ? res : res?.filters || [];
@@ -144,7 +158,7 @@ async function addChannelToUniDriveFolder(client, channelPeerId) {
 
     const updated = new Api.DialogFilter({
       ...existing,
-      title: existing.title || makeFilterTitle(TG_FOLDER_TITLE),
+      title: existing.title || makeFilterTitle(Api, TG_FOLDER_TITLE),
       includePeers: [...(existing.includePeers || []), inputPeer],
       pinnedPeers: existing.pinnedPeers || [],
       excludePeers: existing.excludePeers || [],
@@ -165,7 +179,7 @@ async function addChannelToUniDriveFolder(client, channelPeerId) {
 
   const newFilter = new Api.DialogFilter({
     id: nextId,
-    title: makeFilterTitle(TG_FOLDER_TITLE),
+    title: makeFilterTitle(Api, TG_FOLDER_TITLE),
     emoticon: '📁',
     pinnedPeers: [],
     includePeers: [inputPeer],
@@ -194,6 +208,7 @@ async function addChannelToUniDriveFolder(client, channelPeerId) {
 }
 
 async function createPrivateStorageChannel(client, title, about = 'UniDrive Cloud Storage Folder') {
+  const { Api } = await getGramJs();
   const result = await client.invoke(
     new Api.channels.CreateChannel({
       title,
@@ -236,6 +251,7 @@ export async function startTelegramLogin(db, { userId, phoneNumber }) {
     throw new Error('Phone number (with country code, e.g. +91...) is required.');
   }
 
+  const { TelegramClient, StringSession } = await getGramJs();
   const { apiId, apiHash } = await getTelegramAppCredentials(db);
   const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
     connectionRetries: 5,
@@ -267,6 +283,7 @@ export async function verifyTelegramLogin(db, { loginToken, phoneCode, password 
 
   try {
     if (phoneCode && !password) {
+      const { Api } = await getGramJs();
       try {
         await client.invoke(
           new Api.auth.SignIn({
@@ -374,6 +391,7 @@ export async function getTelegramClient(db, account) {
     return cached;
   }
 
+  const { TelegramClient, StringSession } = await getGramJs();
   const { apiId, apiHash } = await getTelegramAppCredentials(db);
   const data = decryptJson(account.tokens_enc);
   if (!data?.session) {
@@ -385,7 +403,7 @@ export async function getTelegramClient(db, account) {
   });
   await client.connect();
   // Warm up entity cache for channels
-  await client.getDialogs({ limit: 100 });
+  await client.getDialogs({ limit: 50 });
   clientPool.set(account.id, client);
   return client;
 }
@@ -412,6 +430,7 @@ export async function deleteTelegramFolderChannel(db, account, channelId) {
   if (!cleanChannelId || cleanChannelId === String(account?.drive_folder_id || '')) {
     return false;
   }
+  const { Api } = await getGramJs();
   const client = await getTelegramClient(db, account);
   try {
     const peer = await resolveChannelInputEntity(client, cleanChannelId);
@@ -453,6 +472,7 @@ export async function uploadToTelegram(
   account,
   { tempFilePath, fileName, channelId = null, onProgress = null, onCooldown = null }
 ) {
+  const { Api } = await getGramJs();
   const client = await getTelegramClient(db, account);
   const targetChannelId =
     channelId ||
@@ -603,6 +623,7 @@ export async function deleteFromTelegram(db, account, remoteFileId) {
 }
 
 export async function saveTelegramIndexSnapshot(db, account, jsonString) {
+  const { Api } = await getGramJs();
   const client = await getTelegramClient(db, account);
   const targetChannelId =
     account.drive_folder_id || (await ensureTelegramPoolWorkspace(client)).channelId;

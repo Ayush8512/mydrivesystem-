@@ -57,6 +57,7 @@ function FileThumbnail({ file, mode = 'grid' }) {
           src={`/api/drive/files/${file.id}/thumbnail`}
           alt=""
           loading="lazy"
+          decoding="async"
           draggable={false}
           className="list-thumb"
           onError={() => setFailed(true)}
@@ -73,6 +74,7 @@ function FileThumbnail({ file, mode = 'grid' }) {
           src={`/api/drive/files/${file.id}/thumbnail`}
           alt={file.name}
           loading="lazy"
+          decoding="async"
           draggable={false}
           className="grid-thumb-img"
           onError={() => setFailed(true)}

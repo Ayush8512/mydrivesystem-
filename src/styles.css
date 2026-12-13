@@ -1455,6 +1455,8 @@ a:hover {
 
 .item-card {
   position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: 165px;
 }
 
 .item-card.selected {

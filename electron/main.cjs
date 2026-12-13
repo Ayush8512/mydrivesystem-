@@ -2,8 +2,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } = require('electron');
 
-// Prevent GPU/Dawn compositor blank-white-window glitches on Windows hybrid graphics
-app.disableHardwareAcceleration();
+// Avoid disk shader cache lock warnings while keeping full GPU 60fps UI acceleration
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -78,7 +77,7 @@ async function loadAppUrl() {
   let targetUrl = `http://localhost:${serverPort}`;
   try {
     const res = await fetch(`${targetUrl}/api/health`, {
-      signal: AbortSignal.timeout(800),
+      signal: AbortSignal.timeout(250),
     });
     if (!res.ok) targetUrl = `http://127.0.0.1:${serverPort}`;
   } catch {

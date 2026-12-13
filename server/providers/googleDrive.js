@@ -1,7 +1,14 @@
 import fs from 'node:fs';
-import { google } from 'googleapis';
 import { decryptJson, encryptJson } from '../crypto.js';
 import { getOAuthSettings } from '../db.js';
+
+let _googlePromise = null;
+async function getGoogle() {
+  if (!_googlePromise) {
+    _googlePromise = import('googleapis').then((m) => m.google);
+  }
+  return _googlePromise;
+}
 
 const POOL_FOLDER_NAME = 'UniDrive_Pool';
 
@@ -23,6 +30,7 @@ export async function createOAuthClient(db) {
   if (!settings.clientId || !settings.clientSecret) {
     throw new Error('Google OAuth Client ID and Client Secret are not configured.');
   }
+  const google = await getGoogle();
   return new google.auth.OAuth2(
     settings.clientId,
     settings.clientSecret,
@@ -43,6 +51,7 @@ export async function buildAuthUrl(db, state) {
 }
 
 export async function exchangeCodeForProfileAndQuota(db, code) {
+  const google = await getGoogle();
   const client = await createOAuthClient(db);
   const { tokens } = await client.getToken(code);
   client.setCredentials(tokens);
@@ -93,6 +102,7 @@ async function getAuthenticatedDrive(db, account) {
     ]).catch(() => {});
   });
 
+  const google = await getGoogle();
   return google.drive({ version: 'v3', auth: client });
 }
 

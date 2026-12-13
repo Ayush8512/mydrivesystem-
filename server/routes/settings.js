@@ -10,6 +10,10 @@ function serializeSettings(settings, isAdmin) {
     hasClientSecret: Boolean(settings.clientSecret),
     redirectUri: settings.redirectUri,
     scopeMode: settings.scopeMode,
+    telegramApiId: isAdmin ? settings.telegramApiId : '',
+    hasTelegramApiHash: Boolean(settings.telegramApiHash),
+    isTelegramConfigured: Boolean(settings.telegramApiId && settings.telegramApiHash),
+    preferredStorage: settings.preferredStorage,
     maxFileSizeGb: settings.maxFileSizeGb,
     maxFileSizeBytes: settings.maxFileSizeBytes,
     isConfigured: Boolean(settings.clientId && settings.clientSecret),
@@ -31,12 +35,25 @@ export function createSettingsRouter(db, dbFilePath = DB_PATH) {
 
   router.put('/', requireAdmin, async (req, res, next) => {
     try {
-      const { clientId, clientSecret, redirectUri, scopeMode, maxFileSizeGb } = req.body || {};
+      const {
+        clientId,
+        clientSecret,
+        redirectUri,
+        scopeMode,
+        telegramApiId,
+        telegramApiHash,
+        preferredStorage,
+        maxFileSizeGb,
+      } = req.body || {};
+
       await saveOAuthSettings(db, {
         clientId,
         clientSecret,
         redirectUri,
         scopeMode,
+        telegramApiId,
+        telegramApiHash,
+        preferredStorage,
         maxFileSizeGb,
       });
       const updated = await getOAuthSettings(db);
@@ -50,7 +67,8 @@ export function createSettingsRouter(db, dbFilePath = DB_PATH) {
     try {
       if (db.dialect !== 'sqlite') {
         return res.status(400).json({
-          error: 'SQLite file backup is only for local SQLite mode. Use pg_dump or your cloud provider backups for PostgreSQL.',
+          error:
+            'SQLite file backup is only for local SQLite mode. Use pg_dump or your cloud provider backups for PostgreSQL.',
         });
       }
       await db.checkpointForBackup();

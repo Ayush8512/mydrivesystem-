@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { X, Folder, Download, ShieldCheck } from 'lucide-react';
+import { X, Folder, Download, ShieldCheck, Send } from 'lucide-react';
 import { formatBytes, formatDate, getPreviewKind } from '../utils/format.js';
 
-export function PromptModal({ title, initialValue = '', placeholder, confirmLabel = 'Save', onClose, onConfirm }) {
+export function PromptModal({
+  title,
+  initialValue = '',
+  placeholder,
+  confirmLabel = 'Save',
+  extraCheckboxLabel = '',
+  initialChecked = false,
+  onClose,
+  onConfirm,
+}) {
   const [value, setValue] = useState(initialValue);
+  const [checked, setChecked] = useState(initialChecked);
   const [busy, setBusy] = useState(false);
 
   async function handleSubmit(e) {
@@ -11,7 +21,7 @@ export function PromptModal({ title, initialValue = '', placeholder, confirmLabe
     if (!value.trim()) return;
     setBusy(true);
     try {
-      await onConfirm(value.trim());
+      await onConfirm(value.trim(), checked);
       onClose();
     } finally {
       setBusy(false);
@@ -35,6 +45,16 @@ export function PromptModal({ title, initialValue = '', placeholder, confirmLabe
             onChange={(e) => setValue(e.target.value)}
             placeholder={placeholder}
           />
+          {extraCheckboxLabel && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) => setChecked(e.target.checked)}
+              />
+              <span>{extraCheckboxLabel}</span>
+            </label>
+          )}
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={onClose}>
               Cancel
@@ -222,6 +242,140 @@ export function FileDetailsModal({ file, onClose }) {
             Close
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function TelegramLoginModal({ onClose, onSendCode, onVerify }) {
+  const [step, setStep] = useState('phone'); // 'phone' | 'code' | 'password'
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [loginToken, setLoginToken] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleSendCode(e) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const res = await onSendCode(phoneNumber);
+      setLoginToken(res.loginToken);
+      setStep('code');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerifyCode(e) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const res = await onVerify({
+        loginToken,
+        phoneCode: step === 'code' ? phoneCode : undefined,
+        password: step === 'password' ? password : undefined,
+      });
+      if (res.needsPassword) {
+        setStep('password');
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div className="row-gap">
+            <Send size={18} className="text-blue" />
+            <h3>Connect Telegram Storage</h3>
+          </div>
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        <p className="muted-sm" style={{ margin: 0 }}>
+          First login automatically creates a <strong>UniDrive</strong> Chat Folder and{' '}
+          <strong>UniDrive - Root</strong> Private Channel in your Telegram sidebar for unlimited
+          cloud storage (up to 2 GB/file, 4 GB on Premium).
+        </p>
+
+        {step === 'phone' && (
+          <form onSubmit={handleSendCode} className="settings-form">
+            <div className="form-group">
+              <label className="field-label">Phone Number (with country code)</label>
+              <input
+                autoFocus
+                className="input"
+                placeholder="+919876543210"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                required
+              />
+            </div>
+            {error && <div className="node-error">{error}</div>}
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !phoneNumber.trim()}>
+                {busy ? 'Sending OTP...' : 'Send Telegram OTP'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {(step === 'code' || step === 'password') && (
+          <form onSubmit={handleVerifyCode} className="settings-form">
+            {step === 'code' ? (
+              <div className="form-group">
+                <label className="field-label">OTP Code (from Telegram app)</label>
+                <input
+                  autoFocus
+                  className="input"
+                  placeholder="12345"
+                  value={phoneCode}
+                  onChange={(e) => setPhoneCode(e.target.value)}
+                  required
+                />
+              </div>
+            ) : (
+              <div className="form-group">
+                <label className="field-label">Telegram 2-Step Verification Password</label>
+                <input
+                  autoFocus
+                  type="password"
+                  className="input"
+                  placeholder="Your 2FA cloud password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+            )}
+            {error && <div className="node-error">{error}</div>}
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                {busy ? 'Verifying...' : 'Verify & Setup Folder'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

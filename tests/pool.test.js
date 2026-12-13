@@ -6,6 +6,11 @@ import os from 'node:os';
 import { createDb } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { encryptJson, decryptJson } from '../server/crypto.js';
+import {
+  adjustAccountQuotaOptimistic,
+  getPoolSummary,
+  selectTargetAccount,
+} from '../server/allocator.js';
 import { removeLocalSimDir } from '../server/providers/localSim.js';
 
 const testDbPath = path.join(os.tmpdir(), `unidrive-test-${Date.now()}.db`);
@@ -228,6 +233,9 @@ test('Settings API defaults maxFileSizeGb to 5, exports DB backup, and enforces 
     body: JSON.stringify({
       clientId: 'test-client-id.apps.googleusercontent.com',
       clientSecret: 'super-secret-value',
+      telegramApiId: '24681012',
+      telegramApiHash: 'tg-secret-hash',
+      preferredStorage: 'telegram',
       scopeMode: 'drive.file',
       maxFileSizeGb: 0.000001,
     }),
@@ -236,7 +244,11 @@ test('Settings API defaults maxFileSizeGb to 5, exports DB backup, and enforces 
   const saved = await putRes.json();
   assert.equal(saved.isConfigured, true);
   assert.equal(saved.hasClientSecret, true);
+  assert.equal(saved.isTelegramConfigured, true);
+  assert.equal(saved.hasTelegramApiHash, true);
+  assert.equal(saved.preferredStorage, 'telegram');
   assert.equal(saved.clientSecret, undefined);
+  assert.equal(saved.telegramApiHash, undefined);
 
   const bigForm = new FormData();
   bigForm.append('file', new Blob(['x'.repeat(4096)], { type: 'text/plain' }), 'too-big.txt');
@@ -337,4 +349,33 @@ test('Supports folder upload, Starred, Trash/Restore, and 2-way Desktop Sync', a
     method: 'DELETE',
     headers: authHeaders(adminCookie),
   });
+});
+
+test('Telegram storage accounts report unlimited capacity and preserve per-file limit', async () => {
+  const adminRow = await db.get("SELECT id FROM users WHERE email = 'admin@example.com'");
+  const tgId = 'tg-test-account';
+  const twoGb = 2 * 1024 * 1024 * 1024;
+  const now = new Date().toISOString();
+
+  await db.run(
+    `INSERT INTO accounts (id, user_id, provider, email, display_name, drive_folder_id, quota_total, quota_used, quota_free, status, last_synced_at, created_at)
+     VALUES (?, ?, 'telegram', '@ayush_tg', 'Ayush TG', '-100123456', 0, 0, ?, 'active', ?, ?)`,
+    [tgId, adminRow.id, twoGb, now, now]
+  );
+
+  const chosen = await selectTargetAccount(db, adminRow.id, 1024 * 1024, {
+    preferredProvider: 'telegram',
+  });
+  assert.equal(chosen.id, tgId);
+
+  await adjustAccountQuotaOptimistic(db, tgId, 5000);
+  const afterAcc = await db.get('SELECT quota_used, quota_free FROM accounts WHERE id = ?', [tgId]);
+  assert.equal(afterAcc.quota_used, 5000);
+  assert.equal(afterAcc.quota_free, twoGb);
+
+  const summary = await getPoolSummary(db, adminRow.id);
+  assert.equal(summary.hasUnlimitedTelegram, true);
+  assert.equal(summary.telegramCount, 1);
+
+  await db.run('DELETE FROM accounts WHERE id = ?', [tgId]);
 });

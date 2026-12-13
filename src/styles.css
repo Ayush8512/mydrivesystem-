@@ -578,6 +578,11 @@ a:hover {
   color: var(--blue);
 }
 
+.node-pill.telegram {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
 .node-pill.sim {
   background: var(--amber-bg);
   color: var(--amber);
@@ -862,6 +867,11 @@ a:hover {
 .provider-badge.google {
   background: var(--emerald-bg);
   color: var(--emerald);
+}
+
+.provider-badge.telegram {
+  background: #e0f2fe;
+  color: #0369a1;
 }
 
 .provider-badge.sim {
@@ -1313,6 +1323,16 @@ a:hover {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 
 @media (max-width: 860px) {

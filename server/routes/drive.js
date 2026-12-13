@@ -13,6 +13,12 @@ import {
   uploadToGoogleDrive,
 } from '../providers/googleDrive.js';
 import {
+  createTelegramFolderChannel,
+  deleteFromTelegram,
+  getTelegramDownloadStream,
+  uploadToTelegram,
+} from '../providers/telegramDrive.js';
+import {
   deleteFromLocalSim,
   getLocalSimDownloadStream,
   uploadToLocalSim,
@@ -110,6 +116,22 @@ async function ensureNestedFolder(db, userId, baseFolderId, nestedSegments) {
   return currentParent;
 }
 
+async function resolveFolderTelegramChannelId(db, userId, folderId) {
+  let cursor = folderId || null;
+  const seen = new Set();
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const folder = await db.get(
+      'SELECT parent_id, telegram_channel_id FROM folders WHERE id = ? AND user_id = ? AND trashed_at IS NULL',
+      [cursor, userId]
+    );
+    if (!folder) break;
+    if (folder.telegram_channel_id) return folder.telegram_channel_id;
+    cursor = folder.parent_id;
+  }
+  return null;
+}
+
 async function deleteRemoteFile(db, fileWithAccount) {
   const account = {
     id: fileWithAccount.account_id,
@@ -121,6 +143,8 @@ async function deleteRemoteFile(db, fileWithAccount) {
 
   if (account.provider === 'google') {
     await deleteFromGoogleDrive(db, account, fileWithAccount.remote_file_id);
+  } else if (account.provider === 'telegram') {
+    await deleteFromTelegram(db, account, fileWithAccount.remote_file_id);
   } else {
     deleteFromLocalSim(account, fileWithAccount.remote_file_id);
   }
@@ -292,9 +316,21 @@ export function createDriveRouter(db) {
 
       const now = new Date().toISOString();
       const id = crypto.randomUUID();
+      let telegramChannelId = null;
+
+      if (req.body?.createTelegramChannel === true) {
+        const tgAcc = await db.get(
+          "SELECT * FROM accounts WHERE user_id = ? AND provider = 'telegram' AND status = 'active' ORDER BY created_at ASC LIMIT 1",
+          [userId]
+        );
+        if (tgAcc) {
+          telegramChannelId = await createTelegramFolderChannel(db, tgAcc, name);
+        }
+      }
+
       await db.run(
-        'INSERT INTO folders (id, user_id, parent_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, userId, parentId, name, now, now]
+        'INSERT INTO folders (id, user_id, parent_id, name, telegram_channel_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, userId, parentId, name, telegramChannelId, now, now]
       );
 
       const folder = await db.get('SELECT * FROM folders WHERE id = ?', [id]);
@@ -537,7 +573,9 @@ export function createDriveRouter(db) {
             }
           }
 
-          const targetAccount = await selectTargetAccount(db, userId, size);
+          const targetAccount = await selectTargetAccount(db, userId, size, {
+            preferredProvider: fields.targetProvider || settings.preferredStorage || 'auto',
+          });
 
           let uploadResult;
           if (targetAccount.provider === 'google') {
@@ -545,6 +583,13 @@ export function createDriveRouter(db) {
               tempFilePath: fileMeta.tempPath,
               fileName: fileMeta.name,
               mimeType: fileMeta.mimeType,
+            });
+          } else if (targetAccount.provider === 'telegram') {
+            const channelId = await resolveFolderTelegramChannelId(db, userId, folderId);
+            uploadResult = await uploadToTelegram(db, targetAccount, {
+              tempFilePath: fileMeta.tempPath,
+              fileName: fileMeta.name,
+              channelId,
             });
           } else {
             uploadResult = await uploadToLocalSim(db, targetAccount, {
@@ -619,7 +664,9 @@ export function createDriveRouter(db) {
       const stream =
         account.provider === 'google'
           ? await getGoogleDownloadStream(db, account, row.remote_file_id)
-          : getLocalSimDownloadStream(account, row.remote_file_id);
+          : account.provider === 'telegram'
+            ? await getTelegramDownloadStream(db, account, row.remote_file_id)
+            : getLocalSimDownloadStream(account, row.remote_file_id);
 
       res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
       res.setHeader('Content-Length', String(row.size));

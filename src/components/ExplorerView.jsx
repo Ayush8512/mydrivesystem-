@@ -406,7 +406,9 @@ export function ExplorerView({
                   </td>
                   <td className="muted">—</td>
                   <td>
-                    <span className="node-pill virtual">Virtual Folder</span>
+                    <span className="node-pill virtual">
+                      {folder.telegram_channel_id ? 'TG Channel Folder' : 'Virtual Folder'}
+                    </span>
                   </td>
                   <td className="muted">
                     {formatDate(isTrash ? folder.trashed_at : folder.updated_at)}
@@ -481,7 +483,13 @@ export function ExplorerView({
                   <td className="muted">{formatBytes(file.size)}</td>
                   <td>
                     <span
-                      className={`node-pill ${file.account_provider === 'google' ? 'google' : 'sim'}`}
+                      className={`node-pill ${
+                        file.account_provider === 'google'
+                          ? 'google'
+                          : file.account_provider === 'telegram'
+                            ? 'telegram'
+                            : 'sim'
+                      }`}
                       title={file.account_display_name}
                     >
                       {file.account_email}
@@ -649,7 +657,15 @@ export function ExplorerView({
                   {file.name}
                 </div>
                 <div className="muted-sm">{formatBytes(file.size)}</div>
-                <span className={`node-pill ${file.account_provider === 'google' ? 'google' : 'sim'}`}>
+                <span
+                  className={`node-pill ${
+                    file.account_provider === 'google'
+                      ? 'google'
+                      : file.account_provider === 'telegram'
+                        ? 'telegram'
+                        : 'sim'
+                  }`}
+                >
                   {file.account_email}
                 </span>
               </div>

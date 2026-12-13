@@ -35,6 +35,16 @@ export const api = {
   saveSettings: (payload) =>
     request('/api/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   getGoogleAuthUrl: () => request('/api/accounts/google/auth-url'),
+  sendTelegramCode: (phoneNumber) =>
+    request('/api/accounts/telegram/send-code', {
+      method: 'POST',
+      body: JSON.stringify({ phoneNumber }),
+    }),
+  verifyTelegramLogin: (payload) =>
+    request('/api/accounts/telegram/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createSimNodes: (count = 1, quotaGb = 15) =>
     request('/api/accounts/sim', {
       method: 'POST',
@@ -55,10 +65,10 @@ export const api = {
     return request(`/api/drive/items${qs ? `?${qs}` : ''}`);
   },
   getFolderTree: () => request('/api/drive/folders/tree'),
-  createFolder: (name, parentId = null) =>
+  createFolder: (name, parentId = null, createTelegramChannel = false) =>
     request('/api/drive/folders', {
       method: 'POST',
-      body: JSON.stringify({ name, parentId }),
+      body: JSON.stringify({ name, parentId, createTelegramChannel }),
     }),
   updateFolder: (id, updates) =>
     request(`/api/drive/folders/${id}`, {

@@ -10,6 +10,12 @@ import {
   syncGoogleQuota,
 } from '../providers/googleDrive.js';
 import {
+  disconnectTelegramClient,
+  startTelegramLogin,
+  syncTelegramAccount,
+  verifyTelegramLogin,
+} from '../providers/telegramDrive.js';
+import {
   DEFAULT_SIM_QUOTA_BYTES,
   removeLocalSimDir,
   syncLocalSimQuota,
@@ -124,6 +130,32 @@ export function createAccountsRouter(db) {
     }
   });
 
+  router.post('/telegram/send-code', requireAuth, async (req, res, next) => {
+    try {
+      const { phoneNumber } = req.body || {};
+      const result = await startTelegramLogin(db, {
+        userId: req.user.id,
+        phoneNumber,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/telegram/verify', requireAuth, async (req, res, next) => {
+    try {
+      const { loginToken, phoneCode, password } = req.body || {};
+      const result = await verifyTelegramLogin(db, { loginToken, phoneCode, password });
+      if (result.needsPassword) {
+        return res.json({ needsPassword: true });
+      }
+      res.json({ ...result, pool: await getPoolSummary(db, req.user.id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/sim', requireAuth, async (req, res, next) => {
     try {
       const count = Math.min(20, Math.max(1, Number(req.body?.count || 1)));
@@ -176,6 +208,8 @@ export function createAccountsRouter(db) {
         try {
           if (acc.provider === 'google') {
             await syncGoogleQuota(db, acc);
+          } else if (acc.provider === 'telegram') {
+            await syncTelegramAccount(db, acc);
           } else {
             await syncLocalSimQuota(db, acc);
           }
@@ -205,6 +239,8 @@ export function createAccountsRouter(db) {
 
       if (acc.provider === 'google') {
         await syncGoogleQuota(db, acc);
+      } else if (acc.provider === 'telegram') {
+        await syncTelegramAccount(db, acc);
       } else {
         await syncLocalSimQuota(db, acc);
       }
@@ -246,7 +282,9 @@ export function createAccountsRouter(db) {
           req.user.id,
         ]);
       }
-      if (acc.provider === 'local_sim') {
+      if (acc.provider === 'telegram') {
+        await disconnectTelegramClient(acc.id);
+      } else if (acc.provider === 'local_sim') {
         removeLocalSimDir(acc.id);
       }
       await db.run('DELETE FROM accounts WHERE id = ? AND user_id = ?', [acc.id, req.user.id]);

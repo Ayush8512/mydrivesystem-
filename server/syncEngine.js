@@ -12,6 +12,11 @@ import {
   uploadToGoogleDrive,
 } from './providers/googleDrive.js';
 import {
+  deleteFromTelegram,
+  getTelegramDownloadStream,
+  uploadToTelegram,
+} from './providers/telegramDrive.js';
+import {
   deleteFromLocalSim,
   getLocalSimDownloadStream,
   uploadToLocalSim,
@@ -537,7 +542,9 @@ export class DesktopSyncEngine {
     const stream =
       account.provider === 'google'
         ? await getGoogleDownloadStream(this.db, account, cf.remote_file_id)
-        : getLocalSimDownloadStream(account, cf.remote_file_id);
+        : account.provider === 'telegram'
+          ? await getTelegramDownloadStream(this.db, account, cf.remote_file_id)
+          : getLocalSimDownloadStream(account, cf.remote_file_id);
 
     await pipeline(stream, fs.createWriteStream(tmpDest));
     fs.renameSync(tmpDest, destPath);
@@ -562,9 +569,14 @@ export class DesktopSyncEngine {
             fileName,
             mimeType,
           })
-        : await uploadToLocalSim(this.db, targetAccount, {
-            tempFilePath: lf.fullPath,
-          });
+        : targetAccount.provider === 'telegram'
+          ? await uploadToTelegram(this.db, targetAccount, {
+              tempFilePath: lf.fullPath,
+              fileName,
+            })
+          : await uploadToLocalSim(this.db, targetAccount, {
+              tempFilePath: lf.fullPath,
+            });
 
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
@@ -607,12 +619,19 @@ export class DesktopSyncEngine {
             fileName: cf.name,
             mimeType: cf.mime_type,
           })
-        : await uploadToLocalSim(this.db, targetAccount, {
-            tempFilePath: lf.fullPath,
-          });
+        : targetAccount.provider === 'telegram'
+          ? await uploadToTelegram(this.db, targetAccount, {
+              tempFilePath: lf.fullPath,
+              fileName: cf.name,
+            })
+          : await uploadToLocalSim(this.db, targetAccount, {
+              tempFilePath: lf.fullPath,
+            });
 
     if (account.provider === 'google') {
       await deleteFromGoogleDrive(this.db, account, cf.remote_file_id);
+    } else if (account.provider === 'telegram') {
+      await deleteFromTelegram(this.db, account, cf.remote_file_id);
     } else {
       deleteFromLocalSim(account, cf.remote_file_id);
     }

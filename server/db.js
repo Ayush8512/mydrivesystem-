@@ -12,6 +12,40 @@ function toPgPlaceholders(sql) {
   return sql.replace(/\?/g, () => `$${++idx}`);
 }
 
+async function migrateAccountsProviderSqlite(rawDb) {
+  const row = rawDb
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'accounts'")
+    .get();
+  if (!row || row.sql.includes("'telegram'")) return;
+
+  rawDb.exec('PRAGMA foreign_keys = OFF;');
+  rawDb.exec(`
+    BEGIN;
+    CREATE TABLE accounts_new (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL CHECK(provider IN ('google', 'telegram', 'local_sim')),
+      email TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      avatar_url TEXT,
+      tokens_enc TEXT,
+      drive_folder_id TEXT,
+      quota_total BIGINT NOT NULL DEFAULT 0,
+      quota_used BIGINT NOT NULL DEFAULT 0,
+      quota_free BIGINT NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'error', 'disconnected')),
+      last_error TEXT,
+      last_synced_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    INSERT INTO accounts_new SELECT * FROM accounts;
+    DROP TABLE accounts;
+    ALTER TABLE accounts_new RENAME TO accounts;
+    COMMIT;
+  `);
+  rawDb.exec('PRAGMA foreign_keys = ON;');
+}
+
 async function ensureColumnSqlite(rawDb, table, column, definition) {
   const cols = rawDb.prepare(`PRAGMA table_info(${table})`).all();
   if (!cols.some((c) => c.name === column)) {
@@ -90,7 +124,7 @@ const SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
-    provider TEXT NOT NULL CHECK(provider IN ('google', 'local_sim')),
+    provider TEXT NOT NULL CHECK(provider IN ('google', 'telegram', 'local_sim')),
     email TEXT NOT NULL,
     display_name TEXT NOT NULL,
     avatar_url TEXT,
@@ -110,6 +144,7 @@ const SCHEMA_SQL = `
     user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
     parent_id TEXT REFERENCES folders(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
+    telegram_channel_id TEXT,
     starred INTEGER NOT NULL DEFAULT 0,
     trashed_at TEXT,
     created_at TEXT NOT NULL,
@@ -176,7 +211,9 @@ export async function createDb({ customPath = DB_PATH, databaseUrl = process.env
   rawDb.exec(SCHEMA_SQL);
 
   await ensureColumnSqlite(rawDb, 'accounts', 'user_id', 'TEXT REFERENCES users(id) ON DELETE CASCADE');
+  await migrateAccountsProviderSqlite(rawDb);
   await ensureColumnSqlite(rawDb, 'folders', 'user_id', 'TEXT REFERENCES users(id) ON DELETE CASCADE');
+  await ensureColumnSqlite(rawDb, 'folders', 'telegram_channel_id', 'TEXT');
   await ensureColumnSqlite(rawDb, 'folders', 'starred', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumnSqlite(rawDb, 'folders', 'trashed_at', 'TEXT');
   await ensureColumnSqlite(rawDb, 'files', 'user_id', 'TEXT REFERENCES users(id) ON DELETE CASCADE');
@@ -207,6 +244,9 @@ export async function getOAuthSettings(db) {
     clientSecret: map.google_client_secret || process.env.GOOGLE_CLIENT_SECRET || '',
     redirectUri: map.google_redirect_uri || DEFAULT_REDIRECT_URI,
     scopeMode: map.google_scope_mode || 'drive.file',
+    telegramApiId: map.telegram_api_id || process.env.TELEGRAM_API_ID || '',
+    telegramApiHash: map.telegram_api_hash || process.env.TELEGRAM_API_HASH || '',
+    preferredStorage: map.preferred_storage || 'auto',
     maxFileSizeGb,
     maxFileSizeBytes: Math.round(maxFileSizeGb * 1024 * 1024 * 1024),
   };
@@ -229,6 +269,19 @@ export async function saveOAuthSettings(db, updates) {
   }
   if (updates.scopeMode === 'drive.file' || updates.scopeMode === 'drive') {
     await db.run(upsertSql, ['google_scope_mode', updates.scopeMode]);
+  }
+  if (typeof updates.telegramApiId === 'string') {
+    await db.run(upsertSql, ['telegram_api_id', updates.telegramApiId.trim()]);
+  }
+  if (typeof updates.telegramApiHash === 'string' && updates.telegramApiHash.trim() !== '') {
+    await db.run(upsertSql, ['telegram_api_hash', updates.telegramApiHash.trim()]);
+  }
+  if (
+    updates.preferredStorage === 'auto' ||
+    updates.preferredStorage === 'telegram' ||
+    updates.preferredStorage === 'google'
+  ) {
+    await db.run(upsertSql, ['preferred_storage', updates.preferredStorage]);
   }
   if (updates.maxFileSizeGb !== undefined) {
     const val = Number(updates.maxFileSizeGb);

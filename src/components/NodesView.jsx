@@ -6,6 +6,7 @@ import {
   HardDrive,
   Plus,
   RefreshCw,
+  Send,
   Settings,
   Trash2,
 } from 'lucide-react';
@@ -16,7 +17,9 @@ const SLICE_COLORS = ['#1a73e8', '#34a853', '#fbbc04', '#ea4335', '#9334e6', '#0
 export function NodesView({
   pool,
   oauthConfigured,
+  telegramConfigured,
   onConnectGoogle,
+  onConnectTelegram,
   onSyncAll,
   onSyncOne,
   onDeleteAccount,
@@ -28,34 +31,46 @@ export function NodesView({
 
   return (
     <div className="nodes-page">
-      {!oauthConfigured && (
+      {!oauthConfigured && !telegramConfigured && (
         <div className="setup-callout">
           <div>
-            <h4>One-time Google Cloud OAuth setup required</h4>
+            <h4>Configure Telegram API or Google OAuth once</h4>
             <p>
-              Google requires a Client ID &amp; Secret once for this app. After saving it once, you
-              can sign in and merge 10–20+ Gmail drives with one click each.
+              Set your Telegram API ID/Hash (takes 1 min at my.telegram.org) for unlimited storage,
+              or add Google Cloud OAuth credentials for 15 GB Gmail pooling.
             </p>
           </div>
           <button className="btn btn-primary" onClick={onGoToSettings}>
             <Settings size={16} />
-            Set Up Google OAuth
+            Open API Setup
           </button>
         </div>
       )}
 
       <div className="stats-grid">
         <div className="stat-card">
-          <span className="stat-label">Total Pooled Capacity</span>
-          <strong className="stat-value">{formatBytes(pool.totalBytes)}</strong>
+          <span className="stat-label">Total Capacity</span>
+          <strong className="stat-value">
+            {pool.hasUnlimitedTelegram
+              ? pool.totalBytes > 0
+                ? `Unlimited + ${formatBytes(pool.totalBytes)}`
+                : 'Unlimited'
+              : formatBytes(pool.totalBytes)}
+          </strong>
           <span className="muted-sm">
-            {pool.accountCount} merged drive{pool.accountCount === 1 ? '' : 's'}
+            {pool.telegramCount} Telegram • {pool.googleCount} Google Drive
           </span>
         </div>
         <div className="stat-card">
           <span className="stat-label">Available Space</span>
-          <strong className="stat-value text-emerald">{formatBytes(pool.freeBytes)}</strong>
-          <span className="muted-sm">{(100 - usedPercent).toFixed(1)}% free</span>
+          <strong className="stat-value text-emerald">
+            {pool.hasUnlimitedTelegram ? 'Unlimited' : formatBytes(pool.freeBytes)}
+          </strong>
+          <span className="muted-sm">
+            {pool.hasUnlimitedTelegram
+              ? 'Up to 2 GB/file on Telegram (4 GB Premium)'
+              : `${(100 - usedPercent).toFixed(1)}% free`}
+          </span>
         </div>
         <div className="stat-card">
           <span className="stat-label">Used Space</span>
@@ -64,47 +79,58 @@ export function NodesView({
         </div>
         <div className="stat-card">
           <span className="stat-label">Allocation Policy</span>
-          <strong className="stat-value">Most Free Space</strong>
-          <span className="muted-sm">Auto-balances across partitions</span>
+          <strong className="stat-value">Smart Pool</strong>
+          <span className="muted-sm">Telegram Channels + Drive MFS</span>
         </div>
       </div>
 
-      {pool.accounts.length > 0 && (
+      {pool.accounts.some((a) => a.provider !== 'telegram') && pool.totalBytes > 0 && (
         <div className="partition-map">
           <div className="partition-map-head">
-            <span>Unified Pool Partition Map ({formatBytes(pool.totalBytes)})</span>
-            <span className="muted-sm">{pool.accounts.length} partitions</span>
+            <span>Google Drive Partition Map ({formatBytes(pool.totalBytes)})</span>
+            <span className="muted-sm">
+              {pool.accounts.filter((a) => a.provider !== 'telegram').length} finite partition(s)
+            </span>
           </div>
           <div className="partition-strip">
-            {pool.accounts.map((acc, idx) => {
-              const share =
-                pool.totalBytes > 0 ? (acc.quota_total / pool.totalBytes) * 100 : 100 / pool.accounts.length;
-              return (
-                <div
-                  key={acc.id}
-                  className="partition-slice"
-                  style={{
-                    width: `${share}%`,
-                    background: SLICE_COLORS[idx % SLICE_COLORS.length],
-                  }}
-                  title={`${acc.email}: ${formatBytes(acc.quota_free)} free of ${formatBytes(
-                    acc.quota_total
-                  )}`}
-                />
-              );
-            })}
+            {pool.accounts
+              .filter((a) => a.provider !== 'telegram')
+              .map((acc, idx) => {
+                const share = (acc.quota_total / pool.totalBytes) * 100;
+                return (
+                  <div
+                    key={acc.id}
+                    className="partition-slice"
+                    style={{
+                      width: `${share}%`,
+                      background: SLICE_COLORS[idx % SLICE_COLORS.length],
+                    }}
+                    title={`${acc.email}: ${formatBytes(acc.quota_free)} free of ${formatBytes(
+                      acc.quota_total
+                    )}`}
+                  />
+                );
+              })}
           </div>
         </div>
       )}
 
       <div className="nodes-actions-bar">
-        <div className="row-gap">
+        <div className="row-gap" style={{ flexWrap: 'wrap' }}>
           <button
             className="btn btn-primary"
+            onClick={telegramConfigured ? onConnectTelegram : onGoToSettings}
+          >
+            <Send size={15} />
+            {telegramConfigured ? 'Connect Telegram (Unlimited)' : 'Set Up Telegram API'}
+          </button>
+
+          <button
+            className="btn btn-secondary"
             onClick={oauthConfigured ? onConnectGoogle : onGoToSettings}
           >
             <Plus size={16} />
-            {oauthConfigured ? 'Connect Google Account' : 'Configure OAuth to Connect'}
+            {oauthConfigured ? 'Connect Google Drive (15 GB)' : 'Set Up Google OAuth'}
           </button>
 
           <button
@@ -116,34 +142,40 @@ export function NodesView({
             Sync Quotas
           </button>
         </div>
-
-        <span className="muted-sm">
-          Each connected Gmail account adds its 15 GB quota into your unified pool.
-        </span>
       </div>
 
       {pool.accounts.length === 0 ? (
         <div className="empty-state">
           <HardDrive size={44} className="empty-icon" />
-          <h3>No Google Drive accounts connected yet</h3>
+          <h3>No storage accounts connected yet</h3>
           <p>
-            {oauthConfigured
-              ? 'Click "Connect Google Account" above and sign in with each Gmail account you want to merge into your cloud pool.'
-              : 'Add your Google Cloud OAuth Client ID once in OAuth Setup, then link as many Gmail accounts as you like.'}
+            Connect a <strong>Telegram</strong> account for unlimited storage (auto-creates a{' '}
+            <code>UniDrive</code> Chat Folder &amp; Private Channels) or merge multiple 15 GB{' '}
+            <strong>Google Drive</strong> accounts.
           </p>
-          <button
-            className="btn btn-primary"
-            onClick={oauthConfigured ? onConnectGoogle : onGoToSettings}
-          >
-            <Plus size={16} />
-            {oauthConfigured ? 'Connect First Google Account' : 'Open OAuth Setup'}
-          </button>
+          <div className="row-gap" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              className="btn btn-primary"
+              onClick={telegramConfigured ? onConnectTelegram : onGoToSettings}
+            >
+              <Send size={15} />
+              Connect Telegram Storage
+            </button>
+            <button
+              className="btn btn-secondary"
+              onClick={oauthConfigured ? onConnectGoogle : onGoToSettings}
+            >
+              <Plus size={16} />
+              Connect Google Drive
+            </button>
+          </div>
         </div>
       ) : (
         <div className="nodes-grid">
           {pool.accounts.map((acc, index) => {
+            const isTelegram = acc.provider === 'telegram';
             const pct =
-              acc.quota_total > 0
+              !isTelegram && acc.quota_total > 0
                 ? Math.min(100, (acc.quota_used / acc.quota_total) * 100)
                 : 0;
             return (
@@ -154,18 +186,22 @@ export function NodesView({
                       <img src={acc.avatar_url} alt="" className="node-avatar" />
                     ) : (
                       <div className="node-avatar-fallback">
-                        <HardDrive size={18} />
+                        {isTelegram ? <Send size={17} /> : <HardDrive size={18} />}
                       </div>
                     )}
                     <div>
                       <div className="node-title-row">
-                        <span className="node-index">Drive #{index + 1}</span>
+                        <span className="node-index">Node #{index + 1}</span>
                         <span
                           className={`provider-badge ${
-                            acc.provider === 'google' ? 'google' : 'sim'
+                            isTelegram ? 'telegram' : acc.provider === 'google' ? 'google' : 'sim'
                           }`}
                         >
-                          {acc.provider === 'google' ? 'Google Drive' : 'Local Dev Node'}
+                          {isTelegram
+                            ? 'Telegram Cloud'
+                            : acc.provider === 'google'
+                              ? 'Google Drive'
+                              : 'Local Dev Node'}
                         </span>
                       </div>
                       <div className="node-email" title={acc.email}>
@@ -185,23 +221,37 @@ export function NodesView({
                   </span>
                 </div>
 
-                <div className="node-meter">
-                  <div className="meter-track">
-                    <div
-                      className={`meter-fill ${pct > 85 ? 'warn' : ''}`}
-                      style={{ width: `${pct}%` }}
-                    />
+                {isTelegram ? (
+                  <div className="node-meter">
+                    <div className="meter-track">
+                      <div className="meter-fill" style={{ width: '100%', background: '#0088cc' }} />
+                    </div>
+                    <div className="meter-labels">
+                      <span>
+                        <strong>{formatBytes(acc.quota_used)}</strong> stored
+                      </span>
+                      <span className="text-emerald">
+                        Unlimited ({formatBytes(acc.quota_free)}/file)
+                      </span>
+                    </div>
                   </div>
-                  <div className="meter-labels">
-                    <span>
-                      <strong>{formatBytes(acc.quota_used)}</strong> used of{' '}
-                      {formatBytes(acc.quota_total)}
-                    </span>
-                    <span className="text-emerald">
-                      {formatBytes(acc.quota_free)} free
-                    </span>
+                ) : (
+                  <div className="node-meter">
+                    <div className="meter-track">
+                      <div
+                        className={`meter-fill ${pct > 85 ? 'warn' : ''}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="meter-labels">
+                      <span>
+                        <strong>{formatBytes(acc.quota_used)}</strong> used of{' '}
+                        {formatBytes(acc.quota_total)}
+                      </span>
+                      <span className="text-emerald">{formatBytes(acc.quota_free)} free</span>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {acc.last_error && <div className="node-error">{acc.last_error}</div>}
 
@@ -219,7 +269,7 @@ export function NodesView({
                     )}
                     <button
                       className="icon-btn"
-                      title="View files on this drive"
+                      title="View files on this node"
                       onClick={() => onViewNodeFiles(acc.id)}
                     >
                       <FolderOpen size={15} />
@@ -233,7 +283,7 @@ export function NodesView({
                     </button>
                     <button
                       className="icon-btn danger"
-                      title="Disconnect drive"
+                      title="Disconnect"
                       onClick={() => onDeleteAccount(acc)}
                     >
                       <Trash2 size={15} />

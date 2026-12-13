@@ -22,7 +22,13 @@ import { ExplorerView } from './components/ExplorerView.jsx';
 import { NodesView } from './components/NodesView.jsx';
 import { SettingsView } from './components/SettingsView.jsx';
 import { DesktopSyncView } from './components/DesktopSyncView.jsx';
-import { FileDetailsModal, MoveModal, PreviewModal, PromptModal } from './components/Modals.jsx';
+import {
+  FileDetailsModal,
+  MoveModal,
+  PreviewModal,
+  PromptModal,
+  TelegramLoginModal,
+} from './components/Modals.jsx';
 
 export function App() {
   const [authState, setAuthState] = useState({
@@ -61,6 +67,7 @@ export function App() {
   const [moveTarget, setMoveTarget] = useState(null);
   const [previewFile, setPreviewFile] = useState(null);
   const [detailsFile, setDetailsFile] = useState(null);
+  const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const sidebarFileRef = useRef(null);
   const xhrMapRef = useRef(new Map());
 
@@ -530,17 +537,31 @@ export function App() {
             <span>Storage</span>
           </div>
           <div className="meter-track">
-            <div className="meter-fill" style={{ width: `${usedPct}%` }} />
+            <div
+              className="meter-fill"
+              style={{ width: pool.hasUnlimitedTelegram ? '35%' : `${usedPct}%` }}
+            />
           </div>
           <div className="storage-figures">
-            <strong>{formatBytes(pool.usedBytes)}</strong> of{' '}
-            <strong>{formatBytes(pool.totalBytes)}</strong> used
+            <strong>{formatBytes(pool.usedBytes)}</strong> used
+            {pool.hasUnlimitedTelegram
+              ? ' (Unlimited Telegram)'
+              : ` of ${formatBytes(pool.totalBytes)}`}
           </div>
           <div className="muted-sm">
-            {pool.accountCount} drive{pool.accountCount === 1 ? '' : 's'} pooled
+            {pool.accountCount} account{pool.accountCount === 1 ? '' : 's'} connected
           </div>
-          <button className="sidebar-cta-link" onClick={handleConnectGoogle}>
-            + Add Google Drive
+          <button
+            className="sidebar-cta-link"
+            onClick={() => {
+              if (settings?.isTelegramConfigured) {
+                setTelegramModalOpen(true);
+              } else {
+                handleConnectGoogle();
+              }
+            }}
+          >
+            {settings?.isTelegramConfigured ? '+ Connect Telegram' : '+ Add Drive'}
           </button>
         </div>
 
@@ -700,7 +721,9 @@ export function App() {
             <NodesView
               pool={pool}
               oauthConfigured={Boolean(settings?.isConfigured)}
+              telegramConfigured={Boolean(settings?.isTelegramConfigured)}
               onConnectGoogle={handleConnectGoogle}
+              onConnectTelegram={() => setTelegramModalOpen(true)}
               onSyncAll={handleSyncAll}
               onSyncOne={handleSyncOne}
               onDeleteAccount={handleDeleteAccount}
@@ -784,12 +807,23 @@ export function App() {
       {newFolderOpen && (
         <PromptModal
           title="New Folder"
-          placeholder="e.g. Backups, Movies, College Docs"
+          placeholder="e.g. Movies, College Docs, Backups"
           confirmLabel="Create"
+          extraCheckboxLabel={
+            pool.telegramCount > 0 && !folderId
+              ? 'Also create a Private Channel in my Telegram UniDrive folder'
+              : ''
+          }
+          initialChecked={pool.telegramCount > 0 && !folderId}
           onClose={() => setNewFolderOpen(false)}
-          onConfirm={async (name) => {
-            await api.createFolder(name, folderId);
-            notify(`Created folder "${name}"`, 'success');
+          onConfirm={async (name, createTgChannel) => {
+            await api.createFolder(name, folderId, createTgChannel);
+            notify(
+              createTgChannel
+                ? `Created folder "${name}" & linked Telegram Private Channel`
+                : `Created folder "${name}"`,
+              'success'
+            );
             refreshItems();
           }}
         />
@@ -832,6 +866,23 @@ export function App() {
 
       {previewFile && <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />}
       {detailsFile && <FileDetailsModal file={detailsFile} onClose={() => setDetailsFile(null)} />}
+      {telegramModalOpen && (
+        <TelegramLoginModal
+          onClose={() => setTelegramModalOpen(false)}
+          onSendCode={(phone) => api.sendTelegramCode(phone)}
+          onVerify={async (payload) => {
+            const res = await api.verifyTelegramLogin(payload);
+            if (!res.needsPassword && res.pool) {
+              setPool(res.pool);
+              notify(
+                `Connected ${res.handle} & created "UniDrive" Chat Folder in Telegram!`,
+                'success'
+              );
+            }
+            return res;
+          }}
+        />
+      )}
     </div>
   );
 }

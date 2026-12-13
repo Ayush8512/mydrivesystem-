@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Folder, Download, ShieldCheck, Send } from 'lucide-react';
+import { X, Folder, Download, ShieldCheck, Send, ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatBytes, formatDate, getPreviewKind } from '../utils/format.js';
 
 export function PromptModal({
@@ -124,15 +124,34 @@ export function MoveModal({ item, folders, onClose, onMove }) {
   );
 }
 
-export function PreviewModal({ file, onClose }) {
+export function PreviewModal({ file, files = [], onSelectFile, onClose }) {
   const kind = getPreviewKind(file.mime_type, file.name);
   const previewUrl = `/api/drive/files/${file.id}/preview`;
   const downloadUrl = `/api/drive/files/${file.id}/download`;
   const [textContent, setTextContent] = useState(null);
 
+  const currentIdx = files.findIndex((f) => f.id === file.id);
+  const hasPrev = currentIdx > 0;
+  const hasNext = currentIdx >= 0 && currentIdx < files.length - 1;
+
+  useEffect(() => {
+    function onKeyDown(e) {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowLeft' && hasPrev && onSelectFile) {
+        onSelectFile(files[currentIdx - 1]);
+      }
+      if (e.key === 'ArrowRight' && hasNext && onSelectFile) {
+        onSelectFile(files[currentIdx + 1]);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentIdx, hasPrev, hasNext, files, onSelectFile, onClose]);
+
   useEffect(() => {
     if (kind !== 'text') return;
     let cancelled = false;
+    setTextContent(null);
     fetch(previewUrl)
       .then((r) => r.text())
       .then((txt) => {
@@ -150,13 +169,32 @@ export function PreviewModal({ file, onClose }) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-preview" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div>
-            <h3>{file.name}</h3>
+          <div style={{ minWidth: 0 }}>
+            <h3 className="truncate">{file.name}</h3>
             <span className="muted-sm">
               {formatBytes(file.size)} • Stored on {file.account_email}
+              {currentIdx >= 0 && files.length > 1 ? ` • ${currentIdx + 1} / ${files.length}` : ''}
             </span>
           </div>
           <div className="row-gap">
+            {hasPrev && onSelectFile && (
+              <button
+                className="icon-btn"
+                title="Previous (Left Arrow)"
+                onClick={() => onSelectFile(files[currentIdx - 1])}
+              >
+                <ChevronLeft size={18} />
+              </button>
+            )}
+            {hasNext && onSelectFile && (
+              <button
+                className="icon-btn"
+                title="Next (Right Arrow)"
+                onClick={() => onSelectFile(files[currentIdx + 1])}
+              >
+                <ChevronRight size={18} />
+              </button>
+            )}
             <a className="btn btn-primary btn-sm" href={downloadUrl} download>
               <Download size={15} />
               Download

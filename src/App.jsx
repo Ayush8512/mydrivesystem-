@@ -65,7 +65,7 @@ export function App() {
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState(null);
   const [moveTarget, setMoveTarget] = useState(null);
-  const [previewFile, setPreviewFile] = useState(null);
+  const [previewState, setPreviewState] = useState(null);
   const [detailsFile, setDetailsFile] = useState(null);
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const sidebarFileRef = useRef(null);
@@ -369,6 +369,37 @@ export function App() {
     }
   }
 
+  async function openBulkMoveModal(fileIds, onDone) {
+    try {
+      const { folders } = await api.getFolderTree();
+      setFolderTree(folders);
+      setMoveTarget({
+        kind: 'bulk-files',
+        ids: fileIds,
+        name: `${fileIds.length} selected file(s)`,
+        currentParentId: folderId || '',
+        excludeFolderId: null,
+        onDone,
+      });
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  }
+
+  async function handleBulkTrashFiles(fileIds, onDone) {
+    try {
+      for (const id of fileIds) {
+        await api.deleteFile(id, false);
+      }
+      notify(`Moved ${fileIds.length} file(s) to Trash`, 'success');
+      if (onDone) onDone();
+      refreshOverview();
+      refreshItems();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  }
+
   async function handleDeleteFolder(folder, permanent = false) {
     if (
       permanent &&
@@ -643,12 +674,14 @@ export function App() {
                 refreshItems();
               }}
               onDeleteFolder={handleDeleteFolder}
-              onPreviewFile={setPreviewFile}
+              onPreviewFile={(file, list = []) => setPreviewState({ file, files: list })}
               onInspectFile={setDetailsFile}
               onRenameFile={(file) =>
                 setRenameTarget({ kind: 'file', id: file.id, name: file.name })
               }
               onMoveFile={(file) => openMoveModal(file, 'file')}
+              onBulkMoveFiles={openBulkMoveModal}
+              onBulkTrashFiles={handleBulkTrashFiles}
               onToggleStarFile={async (file) => {
                 await api.updateFile(file.id, { starred: !file.starred });
                 refreshItems();
@@ -853,18 +886,34 @@ export function App() {
           folders={folderTree}
           onClose={() => setMoveTarget(null)}
           onMove={async (targetFolderId) => {
-            if (moveTarget.kind === 'folder') {
+            if (moveTarget.kind === 'bulk-files') {
+              for (const id of moveTarget.ids) {
+                await api.updateFile(id, { folderId: targetFolderId });
+              }
+              if (moveTarget.onDone) moveTarget.onDone();
+              notify(`Moved ${moveTarget.ids.length} file(s)`, 'success');
+            } else if (moveTarget.kind === 'folder') {
               await api.updateFolder(moveTarget.id, { parentId: targetFolderId });
+              notify(`Moved "${moveTarget.name}"`, 'success');
             } else {
               await api.updateFile(moveTarget.id, { folderId: targetFolderId });
+              notify(`Moved "${moveTarget.name}"`, 'success');
             }
-            notify(`Moved "${moveTarget.name}"`, 'success');
             refreshItems();
           }}
         />
       )}
 
-      {previewFile && <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />}
+      {previewState && (
+        <PreviewModal
+          file={previewState.file}
+          files={previewState.files}
+          onSelectFile={(nextFile) =>
+            setPreviewState((prev) => (prev ? { ...prev, file: nextFile } : null))
+          }
+          onClose={() => setPreviewState(null)}
+        />
+      )}
       {detailsFile && <FileDetailsModal file={detailsFile} onClose={() => setDetailsFile(null)} />}
       {telegramModalOpen && (
         <TelegramLoginModal

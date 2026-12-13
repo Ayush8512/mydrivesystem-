@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import Busboy from 'busboy';
-import { TMP_DIR } from '../config.js';
+import { THUMBS_DIR, TMP_DIR } from '../config.js';
 import { getOAuthSettings } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { adjustAccountQuotaOptimistic, selectTargetAccount } from '../allocator.js';
@@ -16,6 +16,7 @@ import {
   createTelegramFolderChannel,
   deleteFromTelegram,
   getTelegramDownloadStream,
+  getTelegramThumbnailBuffer,
   uploadToTelegram,
 } from '../providers/telegramDrive.js';
 import {
@@ -147,6 +148,10 @@ async function deleteRemoteFile(db, fileWithAccount) {
     await deleteFromTelegram(db, account, fileWithAccount.remote_file_id);
   } else {
     deleteFromLocalSim(account, fileWithAccount.remote_file_id);
+  }
+  const thumbFile = path.join(THUMBS_DIR, path.basename(fileWithAccount.id));
+  if (fs.existsSync(thumbFile)) {
+    fs.unlinkSync(thumbFile);
   }
   await adjustAccountQuotaOptimistic(db, account.id, -Number(fileWithAccount.size));
 }
@@ -689,6 +694,121 @@ export function createDriveRouter(db) {
   router.get('/files/:id/preview', (req, res, next) =>
     streamFileResponse(req, res, next, 'inline')
   );
+
+  const inFlightThumbs = new Map();
+  let activeThumbJobs = 0;
+  const thumbQueue = [];
+
+  function runWithThumbLimit(fn) {
+    return new Promise((resolve, reject) => {
+      const execute = () => {
+        activeThumbJobs++;
+        Promise.resolve()
+          .then(fn)
+          .then(resolve, reject)
+          .finally(() => {
+            activeThumbJobs--;
+            const nextJob = thumbQueue.shift();
+            if (nextJob) nextJob();
+          });
+      };
+      if (activeThumbJobs < 4) execute();
+      else thumbQueue.push(execute);
+    });
+  }
+
+  function isImageRow(row) {
+    return (
+      String(row.mime_type || '').startsWith('image/') ||
+      /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(row.name || '')
+    );
+  }
+
+  async function streamToBuffer(stream, maxBytes = 15 * 1024 * 1024) {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of stream) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        stream.destroy?.();
+        return null;
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  router.get('/files/:id/thumbnail', async (req, res, next) => {
+    try {
+      const row = await db.get(
+        `SELECT f.*, a.provider AS account_provider, a.email AS account_email, a.tokens_enc, a.drive_folder_id
+         FROM files f
+         JOIN accounts a ON a.id = f.account_id
+         WHERE f.id = ? AND f.user_id = ?`,
+        [req.params.id, req.user.id]
+      );
+      if (!row) return res.status(404).json({ error: 'File not found' });
+      if (!isImageRow(row)) return res.status(404).json({ error: 'No thumbnail for this file type' });
+
+      const thumbPath = path.join(THUMBS_DIR, path.basename(row.id));
+      if (fs.existsSync(thumbPath)) {
+        res.setHeader('Content-Type', row.mime_type?.startsWith('image/') ? row.mime_type : 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=31536000');
+        return fs.createReadStream(thumbPath).pipe(res);
+      }
+
+      if (!inFlightThumbs.has(row.id)) {
+        inFlightThumbs.set(
+          row.id,
+          runWithThumbLimit(async () => {
+            const account = {
+              id: row.account_id,
+              provider: row.account_provider,
+              email: row.account_email,
+              tokens_enc: row.tokens_enc,
+              drive_folder_id: row.drive_folder_id,
+            };
+
+            let buf = null;
+            let contentType = row.mime_type?.startsWith('image/') ? row.mime_type : 'image/jpeg';
+
+            if (account.provider === 'telegram') {
+              const tgThumb = await getTelegramThumbnailBuffer(db, account, row.remote_file_id);
+              if (tgThumb) {
+                buf = tgThumb.buffer;
+                if (tgThumb.contentType) contentType = tgThumb.contentType;
+              }
+            } else if (account.provider === 'google') {
+              const stream = await getGoogleDownloadStream(db, account, row.remote_file_id);
+              buf = await streamToBuffer(stream);
+            } else {
+              const stream = getLocalSimDownloadStream(account, row.remote_file_id);
+              buf = await streamToBuffer(stream);
+            }
+
+            if (buf && buf.length > 0) {
+              fs.mkdirSync(THUMBS_DIR, { recursive: true });
+              fs.writeFileSync(thumbPath, buf);
+            }
+            return { buf, contentType };
+          }).finally(() => {
+            inFlightThumbs.delete(row.id);
+          })
+        );
+      }
+
+      const result = await inFlightThumbs.get(row.id);
+      if (!result?.buf) {
+        return res.status(404).json({ error: 'Thumbnail unavailable' });
+      }
+
+      res.setHeader('Content-Type', result.contentType);
+      res.setHeader('Cache-Control', 'private, max-age=31536000');
+      res.send(result.buf);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.patch('/files/:id', async (req, res, next) => {
     try {

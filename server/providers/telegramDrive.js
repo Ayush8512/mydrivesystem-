@@ -411,6 +411,40 @@ export async function getTelegramDownloadStream(db, account, remoteFileId) {
   return Readable.from(iter);
 }
 
+export async function getTelegramThumbnailBuffer(db, account, remoteFileId, maxFallbackBytes = 15 * 1024 * 1024) {
+  const client = await getTelegramClient(db, account);
+  const { channelId, messageId } = parseRemoteId(remoteFileId, account.drive_folder_id);
+  const peer = await client.getInputEntity(channelId);
+  const messages = await client.getMessages(peer, { ids: [messageId] });
+  const msg = messages?.[0];
+  if (!msg || !msg.media) return null;
+
+  const thumbs = msg.media?.document?.thumbs || msg.media?.photo?.sizes || [];
+  if (Array.isArray(thumbs) && thumbs.length > 0) {
+    // Prefer a full PhotoSize thumbnail (skip tiny PhotoStrippedSize if a better one exists)
+    let bestIdx = thumbs.length - 1;
+    for (let i = thumbs.length - 1; i >= 0; i--) {
+      if (thumbs[i]?.className === 'PhotoSize' || thumbs[i]?.className === 'PhotoSizeProgressive') {
+        bestIdx = i;
+        break;
+      }
+    }
+    const thumbBuf = await client.downloadMedia(msg, { thumb: bestIdx });
+    if (Buffer.isBuffer(thumbBuf) && thumbBuf.length > 0) {
+      return { buffer: thumbBuf, contentType: 'image/jpeg' };
+    }
+  }
+
+  const docSize = Number(msg.media?.document?.size || 0);
+  if (docSize > 0 && docSize <= maxFallbackBytes) {
+    const fullBuf = await client.downloadMedia(msg);
+    if (Buffer.isBuffer(fullBuf) && fullBuf.length > 0) {
+      return { buffer: fullBuf, contentType: null };
+    }
+  }
+  return null;
+}
+
 export async function deleteFromTelegram(db, account, remoteFileId) {
   const client = await getTelegramClient(db, account);
   const { channelId, messageId } = parseRemoteId(remoteFileId, account.drive_folder_id);

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
+  CheckSquare,
   ChevronRight,
   Download,
   Eye,
@@ -21,20 +22,60 @@ import {
   Pencil,
   RotateCcw,
   Search,
+  Square,
   Star,
   Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { formatBytes, formatDate, getPreviewKind } from '../utils/format.js';
 
-function FileIcon({ mimeType = '', name = '' }) {
+function FileIcon({ mimeType = '', name = '', size = 20 }) {
   const kind = getPreviewKind(mimeType, name);
-  if (kind === 'image') return <FileImage size={20} className="icon-image" />;
-  if (kind === 'video') return <FileVideo size={20} className="icon-video" />;
-  if (kind === 'audio') return <FileAudio size={20} className="icon-audio" />;
-  if (kind === 'text') return <FileCode size={20} className="icon-code" />;
-  if (kind === 'pdf') return <FileText size={20} className="icon-pdf" />;
-  return <File size={20} className="icon-file" />;
+  if (kind === 'image') return <FileImage size={size} className="icon-image" />;
+  if (kind === 'video') return <FileVideo size={size} className="icon-video" />;
+  if (kind === 'audio') return <FileAudio size={size} className="icon-audio" />;
+  if (kind === 'text') return <FileCode size={size} className="icon-code" />;
+  if (kind === 'pdf') return <FileText size={size} className="icon-pdf" />;
+  return <File size={size} className="icon-file" />;
+}
+
+function FileThumbnail({ file, mode = 'grid' }) {
+  const [failed, setFailed] = useState(false);
+  const isImage = getPreviewKind(file.mime_type, file.name) === 'image';
+
+  if (mode === 'list') {
+    if (isImage && !failed) {
+      return (
+        <img
+          src={`/api/drive/files/${file.id}/thumbnail`}
+          alt=""
+          loading="lazy"
+          className="list-thumb"
+          onError={() => setFailed(true)}
+        />
+      );
+    }
+    return <FileIcon mimeType={file.mime_type} name={file.name} size={20} />;
+  }
+
+  return (
+    <div className="grid-thumb-box">
+      {isImage && !failed ? (
+        <img
+          src={`/api/drive/files/${file.id}/thumbnail`}
+          alt={file.name}
+          loading="lazy"
+          className="grid-thumb-img"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <div className="grid-thumb-fallback">
+          <FileIcon mimeType={file.mime_type} name={file.name} size={36} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 async function readAllDroppedEntries(dataTransferItems) {
@@ -94,16 +135,19 @@ export function ExplorerView({
   onInspectFile,
   onRenameFile,
   onMoveFile,
+  onBulkMoveFiles,
+  onBulkTrashFiles,
   onToggleStarFile,
   onRestoreFile,
   onDeleteFile,
   onEmptyTrash,
   onGoToNodes,
 }) {
-  const [viewMode, setViewMode] = useState('list');
+  const [viewMode, setViewMode] = useState('grid');
   const [sortBy, setSortBy] = useState('name');
   const [sortDir, setSortDir] = useState('asc');
   const [dragActive, setDragActive] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
 
@@ -118,6 +162,13 @@ export function ExplorerView({
       setSortBy(column);
       setSortDir(column === 'name' ? 'asc' : 'desc');
     }
+  }
+
+  function toggleSelect(id, e) {
+    if (e) e.stopPropagation();
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
   }
 
   const sortedFolders = useMemo(() => {
@@ -142,6 +193,12 @@ export function ExplorerView({
       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) * dir;
     });
   }, [items.files, sortBy, sortDir]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedFileIds = useMemo(
+    () => sortedFiles.filter((f) => selectedSet.has(f.id)).map((f) => f.id),
+    [sortedFiles, selectedSet]
+  );
 
   async function handleDrop(e) {
     e.preventDefault();
@@ -181,7 +238,7 @@ export function ExplorerView({
               <Search size={16} />
               <input
                 type="text"
-                placeholder="Search across all merged Google Drives..."
+                placeholder="Search across all merged drives & Telegram..."
                 value={search}
                 onChange={(e) => onSearchChange(e.target.value)}
               />
@@ -196,7 +253,11 @@ export function ExplorerView({
               <option value="">All Nodes ({accounts.length})</option>
               {accounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
-                  {acc.email} ({formatBytes(acc.quota_free)} free)
+                  {acc.email} (
+                  {acc.provider === 'telegram'
+                    ? 'Unlimited'
+                    : `${formatBytes(acc.quota_free)} free`}
+                  )
                 </option>
               ))}
             </select>
@@ -214,7 +275,7 @@ export function ExplorerView({
           <button
             className={`icon-btn ${viewMode === 'grid' ? 'active' : ''}`}
             onClick={() => setViewMode('grid')}
-            title="Grid view"
+            title="Grid view (with photo thumbnails)"
           >
             <LayoutGrid size={17} />
           </button>
@@ -274,7 +335,7 @@ export function ExplorerView({
                 title={
                   hasAccounts
                     ? `Upload files to pool (max ${maxFileSizeGb} GB per file)`
-                    : 'Connect a Google Drive account first'
+                    : 'Connect a storage account first'
                 }
               >
                 <UploadCloud size={16} />
@@ -303,6 +364,7 @@ export function ExplorerView({
           <button
             className={`crumb ${!folderId && !accountFilter ? 'active' : ''}`}
             onClick={() => {
+              setSelectedIds([]);
               onAccountFilterChange('');
               onNavigateFolder(null);
             }}
@@ -315,7 +377,10 @@ export function ExplorerView({
               <ChevronRight size={15} className="crumb-sep" />
               <button
                 className={`crumb ${i === items.breadcrumbs.length - 1 ? 'active' : ''}`}
-                onClick={() => onNavigateFolder(b.id)}
+                onClick={() => {
+                  setSelectedIds([]);
+                  onNavigateFolder(b.id);
+                }}
               >
                 {b.name}
               </button>
@@ -330,16 +395,59 @@ export function ExplorerView({
         </div>
       )}
 
+      {selectedFileIds.length > 0 && !isTrash && (
+        <div className="selection-bar">
+          <span>
+            <strong>{selectedFileIds.length}</strong> file(s) selected
+          </span>
+          <div className="row-gap">
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                if (selectedFileIds.length === sortedFiles.length) {
+                  setSelectedIds([]);
+                } else {
+                  setSelectedIds(sortedFiles.map((f) => f.id));
+                }
+              }}
+            >
+              {selectedFileIds.length === sortedFiles.length ? 'Deselect All' : 'Select All Files'}
+            </button>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() =>
+                onBulkMoveFiles(selectedFileIds, () => setSelectedIds([]))
+              }
+            >
+              <FolderInput size={14} />
+              Move to Folder
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() =>
+                onBulkTrashFiles(selectedFileIds, () => setSelectedIds([]))
+              }
+            >
+              <Trash2 size={14} />
+              Move to Trash
+            </button>
+            <button className="icon-btn" onClick={() => setSelectedIds([])} title="Clear">
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {!hasAccounts && isPool ? (
         <div className="empty-state">
           <HardDrive size={44} className="empty-icon" />
-          <h3>Your storage pool has no drives yet</h3>
+          <h3>Your storage pool has no accounts yet</h3>
           <p>
-            Connect your Google Drive accounts (15 GB each) to merge them into one unified cloud
-            drive with 150–300+ GB of storage.
+            Connect your <strong>Telegram</strong> account for unlimited storage or merge multiple
+            15 GB <strong>Google Drive</strong> accounts.
           </p>
           <button className="btn btn-primary" onClick={onGoToNodes}>
-            Connect Google Drives
+            Connect Storage Accounts
           </button>
         </div>
       ) : loading ? (
@@ -364,7 +472,7 @@ export function ExplorerView({
             {isTrash
               ? 'Deleted items appear here so you can restore them anytime.'
               : isPool
-                ? 'Drag and drop files or entire folders here — UniDrive automatically routes each file to the Drive account with the most free space.'
+                ? 'Click "New Folder" to organize files, or drag and drop files and folders here.'
                 : 'Files you interact with will show up here.'}
           </p>
         </div>
@@ -373,6 +481,7 @@ export function ExplorerView({
           <table className="drive-table">
             <thead>
               <tr>
+                {!isTrash && <th style={{ width: 34 }} />}
                 <th>
                   <button className="sort-btn" onClick={() => toggleSort('name')}>
                     Name <ArrowUpDown size={12} />
@@ -395,6 +504,7 @@ export function ExplorerView({
             <tbody>
               {sortedFolders.map((folder) => (
                 <tr key={folder.id} className="row-hover">
+                  {!isTrash && <td />}
                   <td>
                     <button
                       className="item-link"
@@ -470,13 +580,31 @@ export function ExplorerView({
                 </tr>
               ))}
               {sortedFiles.map((file) => (
-                <tr key={file.id} className="row-hover">
+                <tr
+                  key={file.id}
+                  className={`row-hover ${selectedSet.has(file.id) ? 'row-selected' : ''}`}
+                >
+                  {!isTrash && (
+                    <td>
+                      <button
+                        className="icon-btn"
+                        onClick={(e) => toggleSelect(file.id, e)}
+                        title="Select file"
+                      >
+                        {selectedSet.has(file.id) ? (
+                          <CheckSquare size={16} className="text-blue" />
+                        ) : (
+                          <Square size={16} />
+                        )}
+                      </button>
+                    </td>
+                  )}
                   <td>
                     <button
                       className="item-link"
-                      onClick={() => !isTrash && onPreviewFile(file)}
+                      onClick={() => !isTrash && onPreviewFile(file, sortedFiles)}
                     >
-                      <FileIcon mimeType={file.mime_type} name={file.name} />
+                      <FileThumbnail file={file} mode="list" />
                       <span>{file.name}</span>
                     </button>
                   </td>
@@ -531,7 +659,7 @@ export function ExplorerView({
                         <button
                           className="icon-btn"
                           title="Preview"
-                          onClick={() => onPreviewFile(file)}
+                          onClick={() => onPreviewFile(file, sortedFiles)}
                         >
                           <Eye size={15} />
                         </button>
@@ -580,156 +708,198 @@ export function ExplorerView({
           </table>
         </div>
       ) : (
-        <div className="grid-items">
-          {sortedFolders.map((folder) => (
-            <div key={folder.id} className="item-card">
-              <div
-                className="item-card-top"
-                onClick={() => !isTrash && onNavigateFolder(folder.id)}
-              >
-                <Folder size={34} className="icon-folder" />
-                <div className="item-card-title" title={folder.name}>
-                  {folder.name}
-                </div>
-                <div className="muted-sm">Virtual Folder</div>
-              </div>
-              <div className="item-card-actions">
-                {isTrash ? (
-                  <>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onRestoreFolder(folder)}
-                      title="Restore"
+        <div className="grid-sections">
+          {sortedFolders.length > 0 && (
+            <div className="grid-section">
+              <div className="grid-section-title">Folders ({sortedFolders.length})</div>
+              <div className="grid-folders">
+                {sortedFolders.map((folder) => (
+                  <div key={folder.id} className="folder-chip-card">
+                    <div
+                      className="folder-chip-main"
+                      onClick={() => !isTrash && onNavigateFolder(folder.id)}
                     >
-                      <RotateCcw size={14} />
-                    </button>
-                    <button
-                      className="icon-btn danger"
-                      onClick={() => onDeleteFolder(folder, true)}
-                      title="Delete permanently"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onToggleStarFolder(folder)}
-                      title="Star"
-                    >
-                      <Star size={14} className={folder.starred ? 'star-filled' : ''} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onRenameFolder(folder)}
-                      title="Rename"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onMoveFolder(folder)}
-                      title="Move"
-                    >
-                      <FolderInput size={14} />
-                    </button>
-                    <button
-                      className="icon-btn danger"
-                      onClick={() => onDeleteFolder(folder, false)}
-                      title="Move to Trash"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
-          {sortedFiles.map((file) => (
-            <div key={file.id} className="item-card">
-              <div
-                className="item-card-top"
-                onClick={() => !isTrash && onPreviewFile(file)}
-              >
-                <FileIcon mimeType={file.mime_type} name={file.name} />
-                <div className="item-card-title" title={file.name}>
-                  {file.name}
-                </div>
-                <div className="muted-sm">{formatBytes(file.size)}</div>
-                <span
-                  className={`node-pill ${
-                    file.account_provider === 'google'
-                      ? 'google'
-                      : file.account_provider === 'telegram'
-                        ? 'telegram'
-                        : 'sim'
-                  }`}
-                >
-                  {file.account_email}
-                </span>
-              </div>
-              <div className="item-card-actions">
-                {isTrash ? (
-                  <>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onRestoreFile(file)}
-                      title="Restore"
-                    >
-                      <RotateCcw size={14} />
-                    </button>
-                    <button
-                      className="icon-btn danger"
-                      onClick={() => onDeleteFile(file, true)}
-                      title="Delete permanently"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onToggleStarFile(file)}
-                      title="Star"
-                    >
-                      <Star size={14} className={file.starred ? 'star-filled' : ''} />
-                    </button>
-                    <a
-                      className="icon-btn"
-                      href={`/api/drive/files/${file.id}/download`}
-                      download
-                      title="Download"
-                    >
-                      <Download size={14} />
-                    </a>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onRenameFile(file)}
-                      title="Rename"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onMoveFile(file)}
-                      title="Move"
-                    >
-                      <FolderInput size={14} />
-                    </button>
-                    <button
-                      className="icon-btn danger"
-                      onClick={() => onDeleteFile(file, false)}
-                      title="Move to Trash"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </>
-                )}
+                      <Folder size={22} className="icon-folder" />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="item-card-title" title={folder.name}>
+                          {folder.name}
+                        </div>
+                        <div className="muted-xs">
+                          {folder.telegram_channel_id ? 'Telegram Channel' : 'Folder'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="row-gap">
+                      {isTrash ? (
+                        <>
+                          <button
+                            className="icon-btn"
+                            onClick={() => onRestoreFolder(folder)}
+                            title="Restore"
+                          >
+                            <RotateCcw size={14} />
+                          </button>
+                          <button
+                            className="icon-btn danger"
+                            onClick={() => onDeleteFolder(folder, true)}
+                            title="Delete permanently"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            className="icon-btn"
+                            onClick={() => onToggleStarFolder(folder)}
+                            title="Star"
+                          >
+                            <Star size={14} className={folder.starred ? 'star-filled' : ''} />
+                          </button>
+                          <button
+                            className="icon-btn"
+                            onClick={() => onRenameFolder(folder)}
+                            title="Rename"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            className="icon-btn"
+                            onClick={() => onMoveFolder(folder)}
+                            title="Move"
+                          >
+                            <FolderInput size={14} />
+                          </button>
+                          <button
+                            className="icon-btn danger"
+                            onClick={() => onDeleteFolder(folder, false)}
+                            title="Move to Trash"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          ))}
+          )}
+
+          {sortedFiles.length > 0 && (
+            <div className="grid-section">
+              <div className="grid-section-title">Files ({sortedFiles.length})</div>
+              <div className="grid-items">
+                {sortedFiles.map((file) => {
+                  const isSelected = selectedSet.has(file.id);
+                  return (
+                    <div
+                      key={file.id}
+                      className={`item-card ${isSelected ? 'selected' : ''}`}
+                    >
+                      <div className="item-card-header-bar">
+                        {!isTrash && (
+                          <button
+                            className="thumb-select-btn"
+                            onClick={(e) => toggleSelect(file.id, e)}
+                            title="Select"
+                          >
+                            {isSelected ? (
+                              <CheckSquare size={17} className="text-blue" />
+                            ) : (
+                              <Square size={17} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        className="item-card-top"
+                        onClick={() => !isTrash && onPreviewFile(file, sortedFiles)}
+                      >
+                        <FileThumbnail file={file} mode="grid" />
+                        <div className="item-card-title" title={file.name}>
+                          {file.name}
+                        </div>
+                        <div className="item-card-meta">
+                          <span className="muted-xs">{formatBytes(file.size)}</span>
+                          <span
+                            className={`node-pill ${
+                              file.account_provider === 'google'
+                                ? 'google'
+                                : file.account_provider === 'telegram'
+                                  ? 'telegram'
+                                  : 'sim'
+                            }`}
+                          >
+                            {file.account_email}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="item-card-actions">
+                        {isTrash ? (
+                          <>
+                            <button
+                              className="icon-btn"
+                              onClick={() => onRestoreFile(file)}
+                              title="Restore"
+                            >
+                              <RotateCcw size={14} />
+                            </button>
+                            <button
+                              className="icon-btn danger"
+                              onClick={() => onDeleteFile(file, true)}
+                              title="Delete permanently"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              className="icon-btn"
+                              onClick={() => onToggleStarFile(file)}
+                              title="Star"
+                            >
+                              <Star size={14} className={file.starred ? 'star-filled' : ''} />
+                            </button>
+                            <a
+                              className="icon-btn"
+                              href={`/api/drive/files/${file.id}/download`}
+                              download
+                              title="Download"
+                            >
+                              <Download size={14} />
+                            </a>
+                            <button
+                              className="icon-btn"
+                              onClick={() => onRenameFile(file)}
+                              title="Rename"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              className="icon-btn"
+                              onClick={() => onMoveFile(file)}
+                              title="Move to Folder"
+                            >
+                              <FolderInput size={14} />
+                            </button>
+                            <button
+                              className="icon-btn danger"
+                              onClick={() => onDeleteFile(file, false)}
+                              title="Move to Trash"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -737,7 +907,7 @@ export function ExplorerView({
         <div className="drop-overlay">
           <UploadCloud size={48} />
           <h3>Drop files or folders to upload to UniDrive Pool</h3>
-          <p>Subfolders are preserved and routed across your Google Drive pool</p>
+          <p>Subfolders are preserved and routed across your Telegram &amp; Google Drive pool</p>
         </div>
       )}
     </div>

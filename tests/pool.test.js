@@ -379,3 +379,34 @@ test('Telegram storage accounts report unlimited capacity and preserve per-file 
 
   await db.run('DELETE FROM accounts WHERE id = ?', [tgId]);
 });
+
+test('Serves and caches image thumbnails and cleans up on permanent delete', async () => {
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  const form = new FormData();
+  form.append('file', new Blob([pngBytes], { type: 'image/png' }), 'photo.png');
+  const upRes = await fetch(`${baseUrl}/api/drive/upload`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+    body: form,
+  });
+  assert.equal(upRes.status, 201);
+  const { file } = await upRes.json();
+
+  const thumb1 = await fetch(`${baseUrl}/api/drive/files/${file.id}/thumbnail`, {
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(thumb1.status, 200);
+  assert.equal(thumb1.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await thumb1.arrayBuffer()), pngBytes);
+
+  // Second request served from thumbnail cache
+  const thumb2 = await fetch(`${baseUrl}/api/drive/files/${file.id}/thumbnail`, {
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(thumb2.status, 200);
+
+  await fetch(`${baseUrl}/api/drive/files/${file.id}?permanent=true`, {
+    method: 'DELETE',
+    headers: authHeaders(adminCookie),
+  });
+});

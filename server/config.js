@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 export const ROOT_DIR = process.env.UNIDRIVE_ROOT_DIR || process.cwd();
 export const DATA_DIR = process.env.UNIDRIVE_DATA_DIR || path.join(ROOT_DIR, 'data');
 export const TMP_DIR = path.join(DATA_DIR, 'tmp');
+export const THUMBS_DIR = path.join(DATA_DIR, 'thumbs');
 export const SIM_DIR = path.join(DATA_DIR, 'sim-nodes');
 export const DEFAULT_SYNC_DIR = path.join(DATA_DIR, 'UniDrive_Sync');
 export const DB_PATH = path.join(DATA_DIR, 'unidrive.db');
@@ -13,6 +14,7 @@ const MASTER_KEY_PATH = path.join(DATA_DIR, '.master.key');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(TMP_DIR, { recursive: true });
+fs.mkdirSync(THUMBS_DIR, { recursive: true });
 fs.mkdirSync(SIM_DIR, { recursive: true });
 fs.mkdirSync(DEFAULT_SYNC_DIR, { recursive: true });
 

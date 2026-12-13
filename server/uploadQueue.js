@@ -62,12 +62,33 @@ function removeFileQuietly(filePath) {
 }
 
 export class UploadQueueManager {
-  constructor(db, { concurrency = 2 } = {}) {
+  constructor(db, { concurrency = 2, telegramGapMs = 350 } = {}) {
     this.db = db;
     this.concurrency = concurrency;
+    this.telegramGapMs = telegramGapMs;
     this.activeCount = 0;
     this.stopped = false;
     this.cancelledIds = new Set();
+    this.liveState = new Map();
+    this.accountQueues = new Map();
+    this.folderLocks = new Map();
+  }
+
+  withKeyLock(map, key, fn) {
+    const prev = map.get(key) || Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    const tail = next.catch(() => {});
+    map.set(key, tail);
+    return next;
+  }
+
+  setLive(jobId, patch) {
+    const prev = this.liveState.get(jobId) || {};
+    this.liveState.set(jobId, { ...prev, ...patch });
+  }
+
+  clearLive(jobId) {
+    this.liveState.delete(jobId);
   }
 
   async start() {
@@ -120,15 +141,145 @@ export class UploadQueueManager {
     return job;
   }
 
+  enrichJob(job) {
+    const live = this.liveState.get(job.id);
+    const size = Number(job.size || 0);
+    if (job.status === 'done') {
+      return {
+        ...job,
+        uploadedBytes: size,
+        speedBps: 0,
+        etaSec: 0,
+        phase: 'Completed',
+        rateLimitSec: 0,
+      };
+    }
+    if (job.status === 'uploading' && live) {
+      const rateLimitSec =
+        live.rateLimitUntil && live.rateLimitUntil > Date.now()
+          ? Math.ceil((live.rateLimitUntil - Date.now()) / 1000)
+          : 0;
+      return {
+        ...job,
+        account_email: job.account_email || live.accountEmail || null,
+        uploadedBytes: Math.min(size, Number(live.uploadedBytes || 0)),
+        speedBps: rateLimitSec > 0 ? 0 : Number(live.speedBps || 0),
+        etaSec: rateLimitSec > 0 ? rateLimitSec : Number(live.etaSec || 0),
+        phase: rateLimitSec > 0 ? `Telegram limit cooldown (${rateLimitSec}s)` : live.phase || 'Uploading',
+        rateLimitSec,
+      };
+    }
+    return {
+      ...job,
+      uploadedBytes: 0,
+      speedBps: 0,
+      etaSec: 0,
+      phase:
+        job.status === 'queued'
+          ? 'Queued'
+          : job.status === 'failed'
+            ? 'Failed'
+            : job.status === 'cancelled'
+              ? 'Cancelled'
+              : job.status,
+      rateLimitSec: 0,
+    };
+  }
+
   async listJobs(userId) {
-    return this.db.all(
+    const snap = await this.getSnapshot(userId);
+    return snap.jobs;
+  }
+
+  async getSnapshot(userId) {
+    const allRows = await this.db.all(
       `SELECT id, user_id, folder_id, relative_path, file_name, mime_type, size, status, progress, error, account_email, file_id, created_at, updated_at
        FROM upload_jobs
        WHERE user_id = ?
-       ORDER BY created_at DESC
-       LIMIT 50`,
+       ORDER BY created_at ASC`,
       [userId]
     );
+
+    const uploading = [];
+    const failed = [];
+    const queued = [];
+    const finished = [];
+
+    let doneCount = 0;
+    let failedCount = 0;
+    let cancelledCount = 0;
+    let totalBytes = 0;
+    let uploadedBytes = 0;
+    let totalSpeedBps = 0;
+    let maxRateLimitSec = 0;
+    let rateLimitAccount = null;
+
+    for (const raw of allRows) {
+      const job = this.enrichJob(raw);
+      const size = Number(job.size || 0);
+      totalBytes += size;
+
+      if (job.status === 'uploading') {
+        uploading.push(job);
+        uploadedBytes += job.uploadedBytes;
+        totalSpeedBps += job.speedBps;
+        if (job.rateLimitSec > maxRateLimitSec) {
+          maxRateLimitSec = job.rateLimitSec;
+          rateLimitAccount = job.account_email || null;
+        }
+      } else if (job.status === 'queued') {
+        queued.push(job);
+      } else if (job.status === 'failed') {
+        failed.push(job);
+        failedCount++;
+      } else if (job.status === 'done') {
+        finished.push(job);
+        doneCount++;
+        uploadedBytes += size;
+      } else {
+        finished.push(job);
+        cancelledCount++;
+      }
+    }
+
+    finished.reverse();
+    failed.reverse();
+
+    const remainingCount = uploading.length + queued.length;
+    const activeTotalBytes = totalBytes - cancelledCount * 0;
+    const remainingBytes = Math.max(
+      0,
+      uploading.reduce((s, j) => s + Math.max(0, Number(j.size || 0) - j.uploadedBytes), 0) +
+        queued.reduce((s, j) => s + Number(j.size || 0), 0)
+    );
+    const completedPlusActiveBytes = activeTotalBytes - remainingBytes;
+    const overallPct =
+      totalBytes > 0 ? Math.min(100, Math.round((completedPlusActiveBytes / totalBytes) * 100)) : 0;
+    const etaSec =
+      totalSpeedBps > 0 && remainingBytes > 0 ? Math.ceil(remainingBytes / totalSpeedBps) : 0;
+
+    const orderedJobs = [...uploading, ...failed, ...queued, ...finished].slice(0, 80);
+
+    return {
+      summary: {
+        totalCount: allRows.length,
+        doneCount,
+        uploadingCount: uploading.length,
+        queuedCount: queued.length,
+        failedCount,
+        cancelledCount,
+        remainingCount,
+        totalBytes,
+        uploadedBytes,
+        remainingBytes,
+        overallPct,
+        speedBps: Math.round(totalSpeedBps),
+        etaSec,
+        rateLimitWaitSec: maxRateLimitSec,
+        rateLimitAccount,
+      },
+      jobs: orderedJobs,
+    };
   }
 
   async retryJob(userId, jobId) {
@@ -141,12 +292,52 @@ export class UploadQueueManager {
       throw new Error('Staged local file is no longer available to retry.');
     }
     this.cancelledIds.delete(jobId);
+    this.clearLive(jobId);
     await this.db.run(
       "UPDATE upload_jobs SET status = 'queued', progress = 0, error = NULL, updated_at = ? WHERE id = ?",
       [new Date().toISOString(), jobId]
     );
     this.pump();
     return this.db.get('SELECT * FROM upload_jobs WHERE id = ?', [jobId]);
+  }
+
+  async retryAllFailed(userId) {
+    const rows = await this.db.all(
+      "SELECT id, local_temp_path FROM upload_jobs WHERE user_id = ? AND status = 'failed'",
+      [userId]
+    );
+    let retried = 0;
+    const now = new Date().toISOString();
+    for (const r of rows) {
+      if (!r.local_temp_path || !fs.existsSync(r.local_temp_path)) continue;
+      this.cancelledIds.delete(r.id);
+      this.clearLive(r.id);
+      await this.db.run(
+        "UPDATE upload_jobs SET status = 'queued', progress = 0, error = NULL, updated_at = ? WHERE id = ?",
+        [now, r.id]
+      );
+      retried++;
+    }
+    if (retried > 0) this.pump();
+    return retried;
+  }
+
+  async cancelAllPending(userId) {
+    const rows = await this.db.all(
+      "SELECT id, status, local_temp_path FROM upload_jobs WHERE user_id = ? AND status IN ('queued', 'uploading')",
+      [userId]
+    );
+    const now = new Date().toISOString();
+    for (const r of rows) {
+      this.cancelledIds.add(r.id);
+      this.clearLive(r.id);
+      await this.db.run(
+        "UPDATE upload_jobs SET status = 'cancelled', updated_at = ? WHERE id = ?",
+        [now, r.id]
+      );
+      if (r.status !== 'uploading') removeFileQuietly(r.local_temp_path);
+    }
+    return rows.length;
   }
 
   async cancelJob(userId, jobId) {
@@ -156,6 +347,7 @@ export class UploadQueueManager {
     );
     if (!job) return null;
     this.cancelledIds.add(jobId);
+    this.clearLive(jobId);
     await this.db.run(
       "UPDATE upload_jobs SET status = 'cancelled', updated_at = ? WHERE id = ?",
       [new Date().toISOString(), jobId]
@@ -168,10 +360,13 @@ export class UploadQueueManager {
 
   async clearFinished(userId) {
     const rows = await this.db.all(
-      "SELECT local_temp_path FROM upload_jobs WHERE user_id = ? AND status IN ('done', 'failed', 'cancelled')",
+      "SELECT id, local_temp_path FROM upload_jobs WHERE user_id = ? AND status IN ('done', 'failed', 'cancelled')",
       [userId]
     );
-    for (const r of rows) removeFileQuietly(r.local_temp_path);
+    for (const r of rows) {
+      this.clearLive(r.id);
+      removeFileQuietly(r.local_temp_path);
+    }
     await this.db.run(
       "DELETE FROM upload_jobs WHERE user_id = ? AND status IN ('done', 'failed', 'cancelled')",
       [userId]
@@ -223,6 +418,15 @@ export class UploadQueueManager {
         throw new Error('Staged upload file missing from disk.');
       }
 
+      this.setLive(job.id, {
+        uploadedBytes: 0,
+        totalBytes: Number(job.size || 0),
+        speedBps: 0,
+        etaSec: 0,
+        phase: 'Preparing upload',
+        rateLimitUntil: 0,
+      });
+
       const settings = await getOAuthSettings(this.db);
       let folderId = job.folder_id || null;
       if (folderId) {
@@ -237,7 +441,9 @@ export class UploadQueueManager {
         const parts = String(job.relative_path).split('/').filter(Boolean);
         if (parts.length > 1) {
           parts.pop();
-          folderId = await ensureNestedFolder(this.db, job.user_id, folderId, parts);
+          folderId = await this.withKeyLock(this.folderLocks, job.user_id, () =>
+            ensureNestedFolder(this.db, job.user_id, folderId, parts)
+          );
         }
       }
 
@@ -245,14 +451,51 @@ export class UploadQueueManager {
         preferredProvider: job.target_provider || settings.preferredStorage || 'auto',
       });
 
+      this.setLive(job.id, { accountEmail: targetAccount.email });
+
       let lastReportedPct = -1;
-      const updateProgress = (pct) => {
-        const clamped = Math.min(99, Math.max(0, Number(pct || 0)));
-        if (clamped - lastReportedPct >= 5) {
-          lastReportedPct = clamped;
+      let lastSampleAt = Date.now();
+      let lastSampleBytes = 0;
+      let ewmaSpeed = 0;
+
+      const handleProgress = (payload) => {
+        const total = Number(payload?.totalBytes || job.size || 0);
+        const rawPct = typeof payload === 'number' ? payload : Number(payload?.percent || 0);
+        const uploaded =
+          typeof payload === 'object' && payload !== null && payload.uploadedBytes !== undefined
+            ? Number(payload.uploadedBytes)
+            : Math.round((total * rawPct) / 100);
+        const clampedPct = Math.min(99, Math.max(0, Math.round(rawPct)));
+
+        const nowMs = Date.now();
+        const dt = (nowMs - lastSampleAt) / 1000;
+        if (dt >= 0.35 && uploaded >= lastSampleBytes) {
+          const instSpeed = (uploaded - lastSampleBytes) / dt;
+          ewmaSpeed = ewmaSpeed > 0 ? ewmaSpeed * 0.65 + instSpeed * 0.35 : instSpeed;
+          lastSampleAt = nowMs;
+          lastSampleBytes = uploaded;
+        }
+        const remaining = Math.max(0, total - uploaded);
+        const etaSec = ewmaSpeed > 0 && remaining > 0 ? Math.ceil(remaining / ewmaSpeed) : 0;
+
+        this.setLive(job.id, {
+          uploadedBytes: uploaded,
+          speedBps: Math.round(ewmaSpeed),
+          etaSec,
+          phase:
+            targetAccount.provider === 'telegram'
+              ? 'Uploading to Telegram'
+              : targetAccount.provider === 'google'
+                ? 'Uploading to Google Drive'
+                : 'Storing on node',
+          rateLimitUntil: 0,
+        });
+
+        if (clampedPct - lastReportedPct >= 5) {
+          lastReportedPct = clampedPct;
           this.db
             .run('UPDATE upload_jobs SET progress = ?, updated_at = ? WHERE id = ?', [
-              clamped,
+              clampedPct,
               new Date().toISOString(),
               job.id,
             ])
@@ -262,20 +505,43 @@ export class UploadQueueManager {
 
       let uploadResult;
       if (targetAccount.provider === 'google') {
+        this.setLive(job.id, { phase: 'Uploading to Google Drive' });
         uploadResult = await uploadToGoogleDrive(this.db, targetAccount, {
           tempFilePath: job.local_temp_path,
           fileName: job.file_name,
           mimeType: job.mime_type,
         });
       } else if (targetAccount.provider === 'telegram') {
-        const channelId = await resolveFolderTelegramChannelId(this.db, job.user_id, folderId);
-        uploadResult = await uploadToTelegram(this.db, targetAccount, {
-          tempFilePath: job.local_temp_path,
-          fileName: job.file_name,
-          channelId,
-          onProgress: updateProgress,
+        // Serialize Telegram uploads per account with brief pacing to avoid FLOOD_WAIT
+        this.setLive(job.id, { phase: 'Waiting for Telegram slot' });
+        uploadResult = await this.withKeyLock(this.accountQueues, targetAccount.id, async () => {
+          if (this.cancelledIds.has(job.id)) {
+            throw new Error('Upload cancelled');
+          }
+          this.setLive(job.id, { phase: 'Connecting to Telegram' });
+          const channelId = await resolveFolderTelegramChannelId(this.db, job.user_id, folderId);
+          lastSampleAt = Date.now();
+          const res = await uploadToTelegram(this.db, targetAccount, {
+            tempFilePath: job.local_temp_path,
+            fileName: job.file_name,
+            channelId,
+            onProgress: handleProgress,
+            onCooldown: (waitSec) => {
+              this.setLive(job.id, {
+                phase: `Telegram limit cooldown (${waitSec}s)`,
+                rateLimitUntil: Date.now() + waitSec * 1000,
+                speedBps: 0,
+                etaSec: waitSec,
+              });
+            },
+          });
+          if (this.telegramGapMs > 0 && !this.stopped) {
+            await new Promise((r) => setTimeout(r, this.telegramGapMs));
+          }
+          return res;
         });
       } else {
+        this.setLive(job.id, { phase: 'Saving to local node' });
         uploadResult = await uploadToLocalSim(this.db, targetAccount, {
           tempFilePath: job.local_temp_path,
         });
@@ -313,8 +579,10 @@ export class UploadQueueManager {
          WHERE id = ?`,
         [targetAccount.email, fileId, now, job.id]
       );
+      this.clearLive(job.id);
       removeFileQuietly(job.local_temp_path);
     } catch (err) {
+      this.clearLive(job.id);
       if (!this.cancelledIds.has(job.id)) {
         await this.db.run(
           "UPDATE upload_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",

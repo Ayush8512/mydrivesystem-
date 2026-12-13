@@ -327,6 +327,17 @@ a:hover {
   color: var(--text);
 }
 
+.btn-danger {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
 .btn-ghost {
   background: transparent;
   color: var(--text-secondary);
@@ -1036,7 +1047,8 @@ a:hover {
   position: fixed;
   right: 22px;
   bottom: 22px;
-  width: 330px;
+  width: 390px;
+  max-width: calc(100vw - 32px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -1050,10 +1062,37 @@ a:hover {
 
 .upload-tray-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 8px;
   font-weight: 600;
   font-size: 0.88rem;
+}
+
+.upload-tray-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.upload-cooldown-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+.meter-fill.warn {
+  background: #f59e0b;
 }
 
 .upload-row {

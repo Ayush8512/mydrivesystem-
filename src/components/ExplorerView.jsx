@@ -146,6 +146,7 @@ export function ExplorerView({
   onBulkMoveFiles,
   onMoveFilesToFolder,
   onBulkTrashFiles,
+  onBulkDeleteFiles,
   onToggleStarFile,
   onRestoreFile,
   onDeleteFile,
@@ -245,7 +246,11 @@ export function ExplorerView({
       }
       if (e.key === 'Delete' && selectedFileIds.length > 0 && !isTrash) {
         e.preventDefault();
-        onBulkTrashFiles(selectedFileIds, () => setSelectedIds([]));
+        if (e.shiftKey && onBulkDeleteFiles) {
+          onBulkDeleteFiles(selectedFileIds, () => setSelectedIds([]));
+        } else {
+          onBulkTrashFiles(selectedFileIds, () => setSelectedIds([]));
+        }
         return;
       }
       if (e.key === 'F2' && selectedFiles.length === 1 && !isTrash) {
@@ -270,6 +275,7 @@ export function ExplorerView({
     folderId,
     onMoveFilesToFolder,
     onBulkTrashFiles,
+    onBulkDeleteFiles,
     onRenameFile,
   ]);
 
@@ -713,6 +719,16 @@ export function ExplorerView({
                   <Trash2 size={14} />
                   Trash
                 </button>
+                {onBulkDeleteFiles && (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    title="Delete permanently from UniDrive, Telegram, and Google Drive"
+                    onClick={() => onBulkDeleteFiles(selectedFileIds, () => setSelectedIds([]))}
+                  >
+                    <Trash2 size={14} />
+                    Delete Forever
+                  </button>
+                )}
               </>
             )}
             {cutClipboardIds.length > 0 && isPool && (
@@ -1211,9 +1227,15 @@ export function ExplorerView({
               ? onDeleteFolder(item, false)
               : onBulkTrashFiles(ids, () => setSelectedIds([]))
           }
-          onDeletePermanent={({ kind, item }) =>
-            kind === 'folder' ? onDeleteFolder(item, true) : onDeleteFile(item, true)
-          }
+          onDeletePermanent={({ kind, item, ids }) => {
+            if (kind === 'folder') return onDeleteFolder(item, true);
+            if (kind === 'files' && ids) {
+              return onBulkDeleteFiles
+                ? onBulkDeleteFiles(ids, () => setSelectedIds([]))
+                : undefined;
+            }
+            return onDeleteFile(item, true);
+          }}
           onNewFolder={onOpenNewFolder}
           onUploadFilesClick={() => fileInputRef.current?.click()}
           onUploadFolderClick={() => folderInputRef.current?.click()}

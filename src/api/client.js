@@ -92,6 +92,11 @@ export const api = {
     request(`/api/drive/files/${id}${permanent ? '?permanent=true' : ''}`, {
       method: 'DELETE',
     }),
+  bulkDeleteFiles: (ids, permanent = false) =>
+    request('/api/drive/files/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids, permanent }),
+    }),
   emptyTrash: () => request('/api/drive/trash', { method: 'DELETE' }),
 
   uploadFile: (file, folderId, onProgress, onXhr, relativePath = '') =>
@@ -105,7 +110,11 @@ export const api = {
 
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) {
-          onProgress(Math.round((e.loaded / e.total) * 100));
+          onProgress({
+            percent: Math.round((e.loaded / e.total) * 100),
+            loaded: e.loaded,
+            total: e.total,
+          });
         }
       };
       xhr.onload = () => {
@@ -128,7 +137,9 @@ export const api = {
 
   getUploadQueue: () => request('/api/drive/queue'),
   retryUploadJob: (id) => request(`/api/drive/queue/${id}/retry`, { method: 'POST' }),
+  retryFailedUploads: () => request('/api/drive/queue/retry-failed', { method: 'POST' }),
   cancelUploadJob: (id) => request(`/api/drive/queue/${id}`, { method: 'DELETE' }),
+  cancelPendingUploads: () => request('/api/drive/queue/cancel-pending', { method: 'POST' }),
   clearUploadQueue: () => request('/api/drive/queue', { method: 'DELETE' }),
 
   getSyncStatus: () => request('/api/sync/status'),

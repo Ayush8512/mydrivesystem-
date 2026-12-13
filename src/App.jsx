@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Cloud,
   FolderOpen,
@@ -17,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './api/client.js';
-import { formatBytes } from './utils/format.js';
+import { formatBytes, formatDuration, formatSpeed } from './utils/format.js';
 import { AuthScreen } from './components/AuthScreen.jsx';
 import { ExplorerView } from './components/ExplorerView.jsx';
 import { NodesView } from './components/NodesView.jsx';
@@ -62,6 +64,8 @@ export function App() {
 
   const [uploads, setUploads] = useState([]);
   const [queueJobs, setQueueJobs] = useState([]);
+  const [queueSummary, setQueueSummary] = useState(null);
+  const [uploadTrayCollapsed, setUploadTrayCollapsed] = useState(false);
   const [toasts, setToasts] = useState([]);
   const seenDoneJobsRef = useRef(new Set());
 
@@ -143,7 +147,7 @@ export function App() {
 
   const refreshUploadQueue = useCallback(async () => {
     if (!authState.user) return;
-    const { jobs } = await api.getUploadQueue();
+    const { summary = null, jobs = [] } = await api.getUploadQueue();
     let newlyCompleted = false;
     for (const job of jobs) {
       if (job.status === 'done' && !seenDoneJobsRef.current.has(job.id)) {
@@ -151,6 +155,7 @@ export function App() {
         newlyCompleted = true;
       }
     }
+    setQueueSummary(summary);
     setQueueJobs(jobs);
     if (newlyCompleted) {
       refreshOverview().catch(() => {});
@@ -164,24 +169,25 @@ export function App() {
     refreshSettings().catch((e) => notify(e.message, 'error'));
     refreshSyncStatus().catch(() => {});
     api.getUploadQueue()
-      .then(({ jobs }) => {
+      .then(({ summary = null, jobs = [] }) => {
         for (const j of jobs) {
           if (j.status === 'done') seenDoneJobsRef.current.add(j.id);
         }
+        setQueueSummary(summary);
         setQueueJobs(jobs);
       })
       .catch(() => {});
   }, [authState.user, refreshOverview, refreshSettings, refreshSyncStatus, notify]);
 
-  const hasActiveQueueJobs = queueJobs.some(
-    (j) => j.status === 'queued' || j.status === 'uploading'
-  );
+  const hasActiveQueueJobs =
+    (queueSummary && queueSummary.remainingCount > 0) ||
+    queueJobs.some((j) => j.status === 'queued' || j.status === 'uploading');
 
   useEffect(() => {
     if (!authState.user || !hasActiveQueueJobs) return;
     const timer = setInterval(() => {
       refreshUploadQueue().catch(() => {});
-    }, 1500);
+    }, 800);
     return () => clearInterval(timer);
   }, [authState.user, hasActiveQueueJobs, refreshUploadQueue]);
 
@@ -341,16 +347,27 @@ export function App() {
       const jobId = `${Date.now()}-${Math.random()}`;
       setUploads((prev) => [
         ...prev,
-        { id: jobId, name: relativePath || file.name, progress: 0, status: 'uploading', nodeEmail: null },
+        {
+          id: jobId,
+          name: relativePath || file.name,
+          progress: 0,
+          loaded: 0,
+          total: file.size,
+          status: 'uploading',
+          nodeEmail: null,
+        },
       ]);
 
       try {
         const res = await api.uploadFile(
           file,
           folderId,
-          (pct) => {
+          (info) => {
+            const pct = typeof info === 'number' ? info : info.percent;
+            const loaded = typeof info === 'object' ? info.loaded : 0;
+            const total = typeof info === 'object' ? info.total : file.size;
             setUploads((prev) =>
-              prev.map((u) => (u.id === jobId ? { ...u, progress: pct } : u))
+              prev.map((u) => (u.id === jobId ? { ...u, progress: pct, loaded, total } : u))
             );
           },
           (xhr) => {
@@ -436,10 +453,28 @@ export function App() {
 
   async function handleBulkTrashFiles(fileIds, onDone) {
     try {
-      for (const id of fileIds) {
-        await api.deleteFile(id, false);
-      }
+      await api.bulkDeleteFiles(fileIds, false);
       notify(`Moved ${fileIds.length} file(s) to Trash`, 'success');
+      if (onDone) onDone();
+      refreshOverview();
+      refreshItems();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  }
+
+  async function handleBulkDeletePermanent(fileIds, onDone) {
+    if (
+      !window.confirm(
+        `Permanently delete ${fileIds.length} selected file(s) from UniDrive AND Telegram / Google Drive? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await api.bulkDeleteFiles(fileIds, true);
+      const count = res?.deletedCount ?? fileIds.length;
+      notify(`Deleted ${count} file(s) permanently from UniDrive & Cloud`, 'success');
       if (onDone) onDone();
       refreshOverview();
       refreshItems();
@@ -451,14 +486,18 @@ export function App() {
   async function handleDeleteFolder(folder, permanent = false) {
     if (
       permanent &&
-      !window.confirm(`Permanently delete "${folder.name}" and ALL files inside from Google Drive?`)
+      !window.confirm(
+        `Permanently delete "${folder.name}" and ALL files inside from UniDrive AND Telegram / Google Drive?`
+      )
     ) {
       return;
     }
     try {
-      await api.deleteFolder(folder.id, permanent);
+      const res = await api.deleteFolder(folder.id, permanent);
       notify(
-        permanent ? `Deleted "${folder.name}" permanently` : `Moved "${folder.name}" to Trash`,
+        permanent
+          ? `Deleted "${folder.name}" & ${res?.deletedFilesCount || 0} file(s) from UniDrive & Cloud`
+          : `Moved "${folder.name}" to Trash`,
         'success'
       );
       refreshOverview();
@@ -469,13 +508,18 @@ export function App() {
   }
 
   async function handleDeleteFile(file, permanent = false) {
-    if (permanent && !window.confirm(`Permanently delete "${file.name}" from ${file.account_email}?`)) {
+    if (
+      permanent &&
+      !window.confirm(
+        `Permanently delete "${file.name}" from UniDrive AND ${file.account_email || 'cloud'}?`
+      )
+    ) {
       return;
     }
     try {
       await api.deleteFile(file.id, permanent);
       notify(
-        permanent ? `Deleted "${file.name}" permanently` : `Moved "${file.name}" to Trash`,
+        permanent ? `Deleted "${file.name}" from UniDrive & Cloud` : `Moved "${file.name}" to Trash`,
         'success'
       );
       refreshOverview();
@@ -731,6 +775,7 @@ export function App() {
               onBulkMoveFiles={openBulkMoveModal}
               onMoveFilesToFolder={handleMoveFilesToFolder}
               onBulkTrashFiles={handleBulkTrashFiles}
+              onBulkDeleteFiles={handleBulkDeletePermanent}
               onCopyText={(txt) => {
                 navigator.clipboard.writeText(txt);
                 notify(`Copied "${txt}"`, 'success');
@@ -747,11 +792,18 @@ export function App() {
               }}
               onDeleteFile={handleDeleteFile}
               onEmptyTrash={async () => {
-                if (!window.confirm('Permanently delete everything in Trash from Google Drive?')) {
+                if (
+                  !window.confirm(
+                    'Permanently delete everything in Trash from UniDrive AND Telegram / Google Drive?'
+                  )
+                ) {
                   return;
                 }
                 const res = await api.emptyTrash();
-                notify(`Emptied Trash (${res.emptiedFilesCount} file(s) deleted)`, 'success');
+                notify(
+                  `Emptied Trash (${res.emptiedFilesCount} file(s) deleted from UniDrive & Cloud)`,
+                  'success'
+                );
                 refreshOverview();
                 refreshItems();
               }}
@@ -861,109 +913,217 @@ export function App() {
         </div>
       </main>
 
-      {(uploads.length > 0 || queueJobs.length > 0) && (
-        <div className="upload-tray">
-          <div className="upload-tray-head">
-            <span>
-              Background Uploads ({uploads.length + queueJobs.length})
-            </span>
-            <button
-              className="icon-btn"
-              onClick={async () => {
-                setUploads([]);
-                await api.clearUploadQueue().catch(() => {});
-                refreshUploadQueue().catch(() => {});
-              }}
-              title="Clear completed"
-            >
-              <X size={15} />
-            </button>
-          </div>
-          {uploads.slice(-3).map((u) => (
-            <div key={u.id} className="upload-row">
-              <div className="upload-row-top">
-                <span className="truncate">{u.name}</span>
-                <div className="row-gap">
-                  <span className="muted-sm">
-                    {u.status === 'error' ? 'Failed' : `Staging ${u.progress}%`}
-                  </span>
-                  {u.status === 'uploading' && (
-                    <button
-                      className="icon-btn"
-                      style={{ width: 22, height: 22 }}
-                      title="Cancel"
-                      onClick={() => handleCancelUpload(u.id)}
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
+      {(uploads.length > 0 || queueJobs.length > 0) && (() => {
+        const s = queueSummary || {
+          totalCount: queueJobs.length,
+          doneCount: queueJobs.filter((j) => j.status === 'done').length,
+          uploadingCount: queueJobs.filter((j) => j.status === 'uploading').length,
+          queuedCount: queueJobs.filter((j) => j.status === 'queued').length,
+          failedCount: queueJobs.filter((j) => j.status === 'failed').length,
+          remainingCount: queueJobs.filter((j) => j.status === 'uploading' || j.status === 'queued').length,
+          totalBytes: queueJobs.reduce((a, j) => a + Number(j.size || 0), 0),
+          uploadedBytes: queueJobs.reduce((a, j) => a + (j.status === 'done' ? Number(j.size || 0) : Number(j.uploadedBytes || 0)), 0),
+          remainingBytes: 0,
+          overallPct: 0,
+          speedBps: 0,
+          etaSec: 0,
+          rateLimitWaitSec: 0,
+        };
+        const totalFiles = s.totalCount + uploads.filter((u) => u.status === 'uploading').length;
+        const doneFiles = s.doneCount;
+        const leftFiles = s.remainingCount + uploads.filter((u) => u.status === 'uploading').length;
+        return (
+          <div className="upload-tray">
+            <div className="upload-tray-head">
+              <div>
+                <div>
+                  {leftFiles > 0
+                    ? `Uploading (${doneFiles}/${totalFiles} done · ${leftFiles} left)`
+                    : `Uploads (${doneFiles}/${totalFiles} done)`}
                 </div>
+                {s.totalBytes > 0 && (
+                  <div className="muted-xs" style={{ fontWeight: 400, marginTop: 2 }}>
+                    {formatBytes(s.uploadedBytes)} / {formatBytes(s.totalBytes)}
+                    {s.remainingBytes > 0 ? ` · ${formatBytes(s.remainingBytes)} left` : ''}
+                    {s.speedBps > 0 ? ` · ${formatSpeed(s.speedBps)}` : ''}
+                    {s.etaSec > 0 ? ` · ETA ${formatDuration(s.etaSec)}` : ''}
+                  </div>
+                )}
               </div>
-              <div className="meter-track thin">
-                <div
-                  className={`meter-fill ${u.status === 'error' ? 'err' : ''}`}
-                  style={{ width: `${u.progress}%` }}
-                />
-              </div>
-              {u.error && <div className="err-xs">{u.error}</div>}
-            </div>
-          ))}
-          {queueJobs.slice(0, 5).map((job) => (
-            <div key={job.id} className="upload-row">
-              <div className="upload-row-top">
-                <span className="truncate">{job.relative_path || job.file_name}</span>
-                <div className="row-gap">
-                  <span className="muted-sm">
-                    {job.status === 'done'
-                      ? 'Done'
-                      : job.status === 'failed'
-                        ? 'Failed'
-                        : job.status === 'cancelled'
-                          ? 'Cancelled'
-                          : job.status === 'queued'
-                            ? 'Queued'
-                            : `${job.progress}%`}
-                  </span>
-                  {job.status === 'failed' && (
-                    <button
-                      className="icon-btn"
-                      style={{ width: 22, height: 22 }}
-                      title="Retry upload"
-                      onClick={() =>
-                        api.retryUploadJob(job.id).then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
-                      }
-                    >
-                      <RotateCcw size={13} />
-                    </button>
-                  )}
-                  {(job.status === 'queued' || job.status === 'uploading') && (
-                    <button
-                      className="icon-btn"
-                      style={{ width: 22, height: 22 }}
-                      title="Cancel job"
-                      onClick={() =>
-                        api.cancelUploadJob(job.id).then(() => refreshUploadQueue()).catch(() => {})
-                      }
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="meter-track thin">
-                <div
-                  className={`meter-fill ${job.status === 'failed' ? 'err' : ''}`}
-                  style={{
-                    width: `${job.status === 'done' ? 100 : job.status === 'queued' ? 10 : job.progress}%`,
+              <div className="row-gap">
+                {s.failedCount > 0 && (
+                  <button
+                    className="icon-btn"
+                    title={`Retry ${s.failedCount} failed`}
+                    onClick={() =>
+                      api.retryFailedUploads().then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
+                    }
+                  >
+                    <RotateCcw size={14} />
+                  </button>
+                )}
+                <button
+                  className="icon-btn"
+                  onClick={() => setUploadTrayCollapsed((c) => !c)}
+                  title={uploadTrayCollapsed ? 'Expand' : 'Minimize'}
+                >
+                  {uploadTrayCollapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </button>
+                <button
+                  className="icon-btn"
+                  onClick={async () => {
+                    if (s.remainingCount > 0) {
+                      await api.cancelPendingUploads().catch(() => {});
+                    }
+                    setUploads([]);
+                    await api.clearUploadQueue().catch(() => {});
+                    refreshUploadQueue().catch(() => {});
                   }}
+                  title={s.remainingCount > 0 ? 'Cancel remaining & clear' : 'Clear finished'}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            {s.totalBytes > 0 && (
+              <div className="meter-track thin">
+                <div
+                  className={`meter-fill ${s.rateLimitWaitSec > 0 ? 'warn' : ''}`}
+                  style={{ width: `${s.overallPct}%` }}
                 />
               </div>
-              {job.account_email && <div className="muted-xs">Saved to {job.account_email}</div>}
-              {job.error && <div className="err-xs">{job.error}</div>}
-            </div>
-          ))}
-        </div>
-      )}
+            )}
+
+            {s.rateLimitWaitSec > 0 && (
+              <div className="upload-cooldown-banner">
+                <AlertTriangle size={14} />
+                <span>
+                  Telegram limit cooldown ({s.rateLimitWaitSec}s) — auto-resuming safely
+                </span>
+              </div>
+            )}
+
+            {!uploadTrayCollapsed && (
+              <div className="upload-tray-list">
+                {uploads.slice(-3).map((u) => (
+                  <div key={u.id} className="upload-row">
+                    <div className="upload-row-top">
+                      <span className="truncate">{u.name}</span>
+                      <div className="row-gap">
+                        <span className="muted-sm">
+                          {u.status === 'error'
+                            ? 'Failed'
+                            : `Staging ${u.progress}% (${formatBytes(u.loaded)}/${formatBytes(u.total)})`}
+                        </span>
+                        {u.status === 'uploading' && (
+                          <button
+                            className="icon-btn"
+                            style={{ width: 22, height: 22 }}
+                            title="Cancel"
+                            onClick={() => handleCancelUpload(u.id)}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="meter-track thin">
+                      <div
+                        className={`meter-fill ${u.status === 'error' ? 'err' : ''}`}
+                        style={{ width: `${u.progress}%` }}
+                      />
+                    </div>
+                    {u.error && <div className="err-xs">{u.error}</div>}
+                  </div>
+                ))}
+
+                {queueJobs.slice(0, 25).map((job) => {
+                  const pct =
+                    job.status === 'done'
+                      ? 100
+                      : job.status === 'queued'
+                        ? 0
+                        : Number(job.progress || 0);
+                  return (
+                    <div key={job.id} className="upload-row">
+                      <div className="upload-row-top">
+                        <span className="truncate" title={job.relative_path || job.file_name}>
+                          {job.relative_path || job.file_name}
+                        </span>
+                        <div className="row-gap">
+                          <span className="muted-sm" style={{ whiteSpace: 'nowrap' }}>
+                            {job.status === 'done'
+                              ? `Done (${formatBytes(job.size)})`
+                              : job.status === 'failed'
+                                ? 'Failed'
+                                : job.status === 'cancelled'
+                                  ? 'Cancelled'
+                                  : job.status === 'queued'
+                                    ? `Queued (${formatBytes(job.size)})`
+                                    : `${pct}%`}
+                          </span>
+                          {job.status === 'failed' && (
+                            <button
+                              className="icon-btn"
+                              style={{ width: 22, height: 22 }}
+                              title="Retry upload"
+                              onClick={() =>
+                                api.retryUploadJob(job.id).then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
+                              }
+                            >
+                              <RotateCcw size={13} />
+                            </button>
+                          )}
+                          {(job.status === 'queued' || job.status === 'uploading') && (
+                            <button
+                              className="icon-btn"
+                              style={{ width: 22, height: 22 }}
+                              title="Cancel job"
+                              onClick={() =>
+                                api.cancelUploadJob(job.id).then(() => refreshUploadQueue()).catch(() => {})
+                              }
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="meter-track thin">
+                        <div
+                          className={`meter-fill ${
+                            job.status === 'failed' ? 'err' : job.rateLimitSec > 0 ? 'warn' : ''
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="muted-xs">
+                        {job.status === 'uploading'
+                          ? `${job.phase || 'Uploading'}${
+                              job.account_email ? ` (${job.account_email})` : ''
+                            } · ${formatBytes(job.uploadedBytes)} / ${formatBytes(job.size)}${
+                              job.speedBps > 0 ? ` · ${formatSpeed(job.speedBps)}` : ''
+                            }${job.etaSec > 0 ? ` · ${formatDuration(job.etaSec)} left` : ''}`
+                          : job.account_email
+                            ? `Saved to ${job.account_email}`
+                            : job.status === 'queued'
+                              ? 'Waiting in queue (auto-paced for Telegram limits)'
+                              : ''}
+                      </div>
+                      {job.error && <div className="err-xs">{job.error}</div>}
+                    </div>
+                  );
+                })}
+                {queueSummary && queueSummary.totalCount > 25 && (
+                  <div className="muted-xs" style={{ textAlign: 'center', paddingTop: 2 }}>
+                    Showing 25 of {queueSummary.totalCount} jobs ({queueSummary.remainingCount} remaining)
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       <div className="toast-stack">
         {toasts.map((t) => (

@@ -1,6 +1,6 @@
 {
   "name": "unidrive-pool",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "author": "Ayush_8512",
   "description": "Unified Cloud Storage Pool combining Telegram and Google Drive accounts into one drive",
   "license": "MIT",

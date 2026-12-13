@@ -12,6 +12,7 @@ import {
   selectTargetAccount,
 } from '../server/allocator.js';
 import { UploadQueueManager } from '../server/uploadQueue.js';
+import { parseFloodWaitSeconds } from '../server/providers/telegramDrive.js';
 import { removeLocalSimDir } from '../server/providers/localSim.js';
 
 const testDbPath = path.join(os.tmpdir(), `unidrive-test-${Date.now()}.db`);
@@ -484,17 +485,34 @@ test('Async background upload queue processes uploads and resumes interrupted jo
   assert.equal(resumedJob?.status, 'done');
   assert.equal(fs.existsSync(stagedPath), false);
 
-  // Clean up test files & queue history
-  await fetch(`${baseUrl}/api/drive/files/${finalJob.file_id}?permanent=true`, {
-    method: 'DELETE',
-    headers: authHeaders(adminCookie),
+  // Verify queue summary metrics
+  const qSnap = await (
+    await fetch(`${baseUrl}/api/drive/queue`, { headers: authHeaders(adminCookie) })
+  ).json();
+  assert.ok(qSnap.summary);
+  assert.ok(qSnap.summary.doneCount >= 1);
+  assert.equal(qSnap.summary.remainingCount, 0);
+  assert.ok(qSnap.summary.totalBytes > 0);
+
+  // Verify bulk permanent delete removes both files
+  const bulkDelRes = await fetch(`${baseUrl}/api/drive/files/bulk-delete`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ ids: [finalJob.file_id, resumedJob.file_id], permanent: true }),
   });
-  await fetch(`${baseUrl}/api/drive/files/${resumedJob.file_id}?permanent=true`, {
-    method: 'DELETE',
-    headers: authHeaders(adminCookie),
-  });
+  assert.equal(bulkDelRes.status, 200);
+  const bulkDelBody = await bulkDelRes.json();
+  assert.equal(bulkDelBody.deletedCount, 2);
+
   await fetch(`${baseUrl}/api/drive/queue`, {
     method: 'DELETE',
     headers: authHeaders(adminCookie),
   });
+});
+
+test('Telegram FloodWait parser extracts wait seconds from MTProto errors', () => {
+  assert.equal(parseFloodWaitSeconds({ seconds: 19 }), 19);
+  assert.equal(parseFloodWaitSeconds(new Error('420: FLOOD_WAIT_42 (caused by messages.SendMedia)')), 42);
+  assert.equal(parseFloodWaitSeconds(new Error('FLOOD_PREMIUM_WAIT_15')), 15);
+  assert.equal(parseFloodWaitSeconds(new Error('Network timeout')), 0);
 });

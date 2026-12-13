@@ -15,6 +15,8 @@ import {
 import {
   createTelegramFolderChannel,
   deleteFromTelegram,
+  deleteFromTelegramBatch,
+  deleteTelegramFolderChannel,
   getTelegramDownloadStream,
   getTelegramThumbnailBuffer,
   uploadToTelegram,
@@ -75,6 +77,13 @@ async function collectDescendantTree(db, userId, rootFolderId) {
   }
 
   const placeholders = folderIds.map(() => '?').join(',');
+  const folderRows = await db.all(
+    `SELECT telegram_channel_id FROM folders WHERE user_id = ? AND id IN (${placeholders}) AND telegram_channel_id IS NOT NULL`,
+    [userId, ...folderIds]
+  );
+  const channelIds = Array.from(
+    new Set(folderRows.map((r) => r.telegram_channel_id).filter(Boolean))
+  );
   const files = await db.all(
     `SELECT f.*, a.provider AS account_provider, a.email AS account_email, a.tokens_enc, a.drive_folder_id
      FROM files f
@@ -83,7 +92,7 @@ async function collectDescendantTree(db, userId, rootFolderId) {
     [userId, ...folderIds]
   );
 
-  return { folderIds, files };
+  return { folderIds, files, channelIds };
 }
 
 async function ensureNestedFolder(db, userId, baseFolderId, nestedSegments) {
@@ -134,26 +143,84 @@ async function resolveFolderTelegramChannelId(db, userId, folderId) {
 }
 
 async function deleteRemoteFile(db, fileWithAccount) {
-  const account = {
-    id: fileWithAccount.account_id,
-    provider: fileWithAccount.account_provider,
-    email: fileWithAccount.account_email,
-    tokens_enc: fileWithAccount.tokens_enc,
-    drive_folder_id: fileWithAccount.drive_folder_id,
-  };
+  return deleteRemoteFilesBatch(db, fileWithAccount.user_id, [fileWithAccount]);
+}
 
-  if (account.provider === 'google') {
-    await deleteFromGoogleDrive(db, account, fileWithAccount.remote_file_id);
-  } else if (account.provider === 'telegram') {
-    await deleteFromTelegram(db, account, fileWithAccount.remote_file_id);
-  } else {
-    deleteFromLocalSim(account, fileWithAccount.remote_file_id);
+async function deleteRemoteFilesBatch(db, userId, files, channelIds = []) {
+  const tgGroups = new Map();
+  let tgDeletedCount = 0;
+  let remoteDeletedCount = 0;
+
+  for (const f of files || []) {
+    if (f.account_provider === 'telegram') {
+      if (!tgGroups.has(f.account_id)) {
+        tgGroups.set(f.account_id, {
+          account: {
+            id: f.account_id,
+            provider: f.account_provider,
+            email: f.account_email,
+            tokens_enc: f.tokens_enc,
+            drive_folder_id: f.drive_folder_id,
+          },
+          files: [],
+        });
+      }
+      tgGroups.get(f.account_id).files.push(f);
+    } else if (f.account_provider === 'google') {
+      const account = {
+        id: f.account_id,
+        provider: f.account_provider,
+        email: f.account_email,
+        tokens_enc: f.tokens_enc,
+        drive_folder_id: f.drive_folder_id,
+      };
+      await deleteFromGoogleDrive(db, account, f.remote_file_id);
+      remoteDeletedCount++;
+      await adjustAccountQuotaOptimistic(db, account.id, -Number(f.size));
+    } else {
+      const account = {
+        id: f.account_id,
+        provider: f.account_provider,
+        email: f.account_email,
+        tokens_enc: f.tokens_enc,
+        drive_folder_id: f.drive_folder_id,
+      };
+      deleteFromLocalSim(account, f.remote_file_id);
+      remoteDeletedCount++;
+      await adjustAccountQuotaOptimistic(db, account.id, -Number(f.size));
+    }
+
+    const thumbFile = path.join(THUMBS_DIR, path.basename(f.id));
+    if (fs.existsSync(thumbFile)) {
+      fs.unlinkSync(thumbFile);
+    }
   }
-  const thumbFile = path.join(THUMBS_DIR, path.basename(fileWithAccount.id));
-  if (fs.existsSync(thumbFile)) {
-    fs.unlinkSync(thumbFile);
+
+  for (const group of tgGroups.values()) {
+    const deleted = await deleteFromTelegramBatch(
+      db,
+      group.account,
+      group.files.map((x) => x.remote_file_id)
+    );
+    tgDeletedCount += deleted;
+    remoteDeletedCount += deleted;
+    const totalRemovedBytes = group.files.reduce((acc, x) => acc + Number(x.size || 0), 0);
+    await adjustAccountQuotaOptimistic(db, group.account.id, -totalRemovedBytes);
   }
-  await adjustAccountQuotaOptimistic(db, account.id, -Number(fileWithAccount.size));
+
+  if (channelIds && channelIds.length > 0 && userId) {
+    const tgAcc = await db.get(
+      "SELECT * FROM accounts WHERE user_id = ? AND provider = 'telegram' AND status = 'active' ORDER BY created_at ASC LIMIT 1",
+      [userId]
+    );
+    if (tgAcc) {
+      for (const chId of channelIds) {
+        await deleteTelegramFolderChannel(db, tgAcc, chId).catch(() => {});
+      }
+    }
+  }
+
+  return { remoteDeletedCount, tgDeletedCount };
 }
 
 export function createDriveRouter(db, uploadQueue = null) {
@@ -162,8 +229,28 @@ export function createDriveRouter(db, uploadQueue = null) {
 
   router.get('/queue', async (req, res, next) => {
     try {
-      if (!uploadQueue) return res.json({ jobs: [] });
-      res.json({ jobs: await uploadQueue.listJobs(req.user.id) });
+      if (!uploadQueue) return res.json({ summary: null, jobs: [] });
+      res.json(await uploadQueue.getSnapshot(req.user.id));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/queue/retry-failed', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const retried = await uploadQueue.retryAllFailed(req.user.id);
+      res.json({ retried });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/queue/cancel-pending', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const cancelled = await uploadQueue.cancelAllPending(req.user.id);
+      res.json({ cancelled });
     } catch (err) {
       next(err);
     }
@@ -474,7 +561,7 @@ export function createDriveRouter(db, uploadQueue = null) {
       if (!folder) return res.status(404).json({ error: 'Folder not found' });
 
       const permanent = req.query.permanent === 'true' || Boolean(folder.trashed_at);
-      const { folderIds, files } = await collectDescendantTree(db, userId, folder.id);
+      const { folderIds, files, channelIds } = await collectDescendantTree(db, userId, folder.id);
 
       if (!permanent) {
         const now = new Date().toISOString();
@@ -490,12 +577,20 @@ export function createDriveRouter(db, uploadQueue = null) {
         return res.json({ trashedFolderId: folder.id, trashedFilesCount: files.length });
       }
 
-      for (const f of files) {
-        await deleteRemoteFile(db, f);
-      }
+      const { remoteDeletedCount, tgDeletedCount } = await deleteRemoteFilesBatch(
+        db,
+        userId,
+        files,
+        channelIds
+      );
 
       await db.run('DELETE FROM folders WHERE id = ? AND user_id = ?', [folder.id, userId]);
-      res.json({ deletedFolderId: folder.id, deletedFilesCount: files.length });
+      res.json({
+        deletedFolderId: folder.id,
+        deletedFilesCount: files.length,
+        remoteDeletedCount,
+        tgDeletedCount,
+      });
     } catch (err) {
       next(err);
     }
@@ -952,6 +1047,52 @@ export function createDriveRouter(db, uploadQueue = null) {
     }
   });
 
+  router.post('/files/bulk-delete', async (req, res, next) => {
+    try {
+      const userId = req.user.id;
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(Boolean) : [];
+      const permanent = Boolean(req.body?.permanent);
+      if (ids.length === 0) return res.status(400).json({ error: 'No file IDs provided' });
+
+      const placeholders = ids.map(() => '?').join(',');
+      const rows = await db.all(
+        `SELECT f.*, a.provider AS account_provider, a.email AS account_email, a.tokens_enc, a.drive_folder_id
+         FROM files f
+         JOIN accounts a ON a.id = f.account_id
+         WHERE f.user_id = ? AND f.id IN (${placeholders})`,
+        [userId, ...ids]
+      );
+      if (rows.length === 0) {
+        return res.json({ count: 0, remoteDeletedCount: 0, tgDeletedCount: 0 });
+      }
+
+      const foundIds = rows.map((r) => r.id);
+      const foundPh = foundIds.map(() => '?').join(',');
+
+      if (!permanent) {
+        const now = new Date().toISOString();
+        await db.run(
+          `UPDATE files SET trashed_at = ? WHERE user_id = ? AND id IN (${foundPh})`,
+          [now, userId, ...foundIds]
+        );
+        return res.json({ trashedCount: rows.length });
+      }
+
+      const { remoteDeletedCount, tgDeletedCount } = await deleteRemoteFilesBatch(db, userId, rows);
+      await db.run(
+        `DELETE FROM files WHERE user_id = ? AND id IN (${foundPh})`,
+        [userId, ...foundIds]
+      );
+      res.json({
+        deletedCount: rows.length,
+        remoteDeletedCount,
+        tgDeletedCount,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.delete('/files/:id', async (req, res, next) => {
     try {
       const userId = req.user.id;
@@ -976,10 +1117,10 @@ export function createDriveRouter(db, uploadQueue = null) {
         return res.json({ trashedFileId: row.id });
       }
 
-      await deleteRemoteFile(db, row);
+      const { remoteDeletedCount, tgDeletedCount } = await deleteRemoteFile(db, row);
       await db.run('DELETE FROM files WHERE id = ? AND user_id = ?', [row.id, userId]);
 
-      res.json({ deletedFileId: row.id });
+      res.json({ deletedFileId: row.id, remoteDeletedCount, tgDeletedCount });
     } catch (err) {
       next(err);
     }
@@ -995,15 +1136,29 @@ export function createDriveRouter(db, uploadQueue = null) {
          WHERE f.user_id = ? AND f.trashed_at IS NOT NULL`,
         [userId]
       );
+      const trashedFolders = await db.all(
+        'SELECT telegram_channel_id FROM folders WHERE user_id = ? AND trashed_at IS NOT NULL AND telegram_channel_id IS NOT NULL',
+        [userId]
+      );
+      const channelIds = Array.from(
+        new Set(trashedFolders.map((f) => f.telegram_channel_id).filter(Boolean))
+      );
 
-      for (const f of trashedFiles) {
-        await deleteRemoteFile(db, f);
-      }
+      const { remoteDeletedCount, tgDeletedCount } = await deleteRemoteFilesBatch(
+        db,
+        userId,
+        trashedFiles,
+        channelIds
+      );
 
       await db.run('DELETE FROM files WHERE user_id = ? AND trashed_at IS NOT NULL', [userId]);
       await db.run('DELETE FROM folders WHERE user_id = ? AND trashed_at IS NOT NULL', [userId]);
 
-      res.json({ emptiedFilesCount: trashedFiles.length });
+      res.json({
+        emptiedFilesCount: trashedFiles.length,
+        remoteDeletedCount,
+        tgDeletedCount,
+      });
     } catch (err) {
       next(err);
     }

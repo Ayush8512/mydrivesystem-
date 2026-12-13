@@ -13,6 +13,79 @@ const PREMIUM_LIMIT_BYTES = 4 * 1024 * 1024 * 1024; // 4 GiB
 
 const pendingLogins = new Map();
 const clientPool = new Map();
+const accountCooldownUntil = new Map();
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function parseFloodWaitSeconds(err) {
+  if (!err) return 0;
+  if (typeof err.seconds === 'number' && err.seconds > 0) return err.seconds;
+  const text = `${err.errorMessage || ''} ${err.message || ''}`;
+  const match = text.match(/FLOOD_(?:PREMIUM_)?WAIT_(\d+)/i) || text.match(/wait of (\d+) seconds/i);
+  return match ? Number(match[1]) : 0;
+}
+
+function isIgnorableDeleteError(err) {
+  const text = `${err?.errorMessage || ''} ${err?.message || ''}`;
+  return (
+    text.includes('MESSAGE_ID_INVALID') ||
+    text.includes('CHANNEL_INVALID') ||
+    text.includes('CHANNEL_PRIVATE') ||
+    text.includes('MSG_ID_INVALID')
+  );
+}
+
+async function withFloodWaitRetry(accountId, fn, { onCooldown = null, maxAutoWaitSec = 180, retries = 3 } = {}) {
+  let attempt = 0;
+  while (true) {
+    const existingUntil = accountCooldownUntil.get(accountId) || 0;
+    if (existingUntil > Date.now()) {
+      const waitSec = Math.ceil((existingUntil - Date.now()) / 1000);
+      if (onCooldown) onCooldown(waitSec);
+      await sleep(existingUntil - Date.now() + 150);
+    }
+
+    try {
+      return await fn();
+    } catch (err) {
+      const waitSec = parseFloodWaitSeconds(err);
+      if (waitSec > 0 && attempt < retries && waitSec <= maxAutoWaitSec) {
+        attempt++;
+        const waitMs = (waitSec + 1) * 1000;
+        accountCooldownUntil.set(accountId, Date.now() + waitMs);
+        if (onCooldown) onCooldown(waitSec + 1);
+        await sleep(waitMs);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+async function resolveChannelInputEntity(client, channelId) {
+  const key = String(channelId || '');
+  try {
+    return await client.getInputEntity(key);
+  } catch {
+    // Fallback to numeric ID or refresh dialog entity cache if channel wasn't in initial 100 dialogs
+    const numeric = Number(key);
+    if (Number.isFinite(numeric) && numeric !== 0) {
+      try {
+        return await client.getInputEntity(numeric);
+      } catch {
+        // continue to dialog scan
+      }
+    }
+    const dialogs = await client.getDialogs({ limit: 300 });
+    const match = dialogs.find((d) => d.isChannel && toPeerChannelId(d.entity) === key);
+    if (match) {
+      return client.getInputEntity(match.entity);
+    }
+    throw new Error(`Telegram channel ${key} could not be resolved.`);
+  }
+}
 
 function prunePendingLogins() {
   const now = Date.now();
@@ -328,8 +401,28 @@ export async function disconnectTelegramClient(accountId) {
 export async function createTelegramFolderChannel(db, account, folderName) {
   const client = await getTelegramClient(db, account);
   const title = `UniDrive - ${folderName}`.slice(0, 128);
-  const { channelId } = await createPrivateStorageChannel(client, title);
+  const { channelId } = await withFloodWaitRetry(account.id, () =>
+    createPrivateStorageChannel(client, title)
+  );
   return channelId;
+}
+
+export async function deleteTelegramFolderChannel(db, account, channelId) {
+  const cleanChannelId = String(channelId || '').trim();
+  if (!cleanChannelId || cleanChannelId === String(account?.drive_folder_id || '')) {
+    return false;
+  }
+  const client = await getTelegramClient(db, account);
+  try {
+    const peer = await resolveChannelInputEntity(client, cleanChannelId);
+    await withFloodWaitRetry(account.id, () =>
+      client.invoke(new Api.channels.DeleteChannel({ channel: peer }))
+    );
+    return true;
+  } catch (err) {
+    if (isIgnorableDeleteError(err)) return false;
+    throw err;
+  }
 }
 
 export async function syncTelegramAccount(db, account) {
@@ -358,28 +451,45 @@ export async function syncTelegramAccount(db, account) {
 export async function uploadToTelegram(
   db,
   account,
-  { tempFilePath, fileName, channelId = null, onProgress = null }
+  { tempFilePath, fileName, channelId = null, onProgress = null, onCooldown = null }
 ) {
   const client = await getTelegramClient(db, account);
   const targetChannelId =
     channelId ||
     account.drive_folder_id ||
-    (await ensureTelegramPoolWorkspace(client)).channelId;
-
-  const peer = await client.getInputEntity(targetChannelId);
-  const msg = await client.sendFile(peer, {
-    file: tempFilePath,
-    forceDocument: true,
-    caption: fileName,
-    workers: 4,
-    progressCallback: onProgress ? (p) => onProgress(Math.round(Number(p || 0) * 100)) : undefined,
-    attributes: [new Api.DocumentAttributeFilename({ fileName })],
-  });
+    (await withFloodWaitRetry(account.id, () => ensureTelegramPoolWorkspace(client), { onCooldown })).channelId;
 
   const stat = fs.statSync(tempFilePath);
+  const totalBytes = stat.size;
+  const workers = totalBytes >= 2 * 1024 * 1024 ? 4 : 1;
+  const peer = await resolveChannelInputEntity(client, targetChannelId);
+
+  const msg = await withFloodWaitRetry(
+    account.id,
+    () =>
+      client.sendFile(peer, {
+        file: tempFilePath,
+        forceDocument: true,
+        caption: fileName,
+        workers,
+        progressCallback: onProgress
+          ? (p) => {
+              const ratio = Math.min(1, Math.max(0, Number(p || 0)));
+              onProgress({
+                percent: Math.round(ratio * 100),
+                uploadedBytes: Math.round(totalBytes * ratio),
+                totalBytes,
+              });
+            }
+          : undefined,
+        attributes: [new Api.DocumentAttributeFilename({ fileName })],
+      }),
+    { onCooldown }
+  );
+
   return {
     remoteFileId: `${targetChannelId}:${msg.id}`,
-    size: stat.size,
+    size: totalBytes,
   };
 }
 
@@ -398,7 +508,7 @@ function parseRemoteId(remoteFileId, fallbackChannelId) {
 export async function getTelegramDownloadStream(db, account, remoteFileId) {
   const client = await getTelegramClient(db, account);
   const { channelId, messageId } = parseRemoteId(remoteFileId, account.drive_folder_id);
-  const peer = await client.getInputEntity(channelId);
+  const peer = await resolveChannelInputEntity(client, channelId);
   const messages = await client.getMessages(peer, { ids: [messageId] });
   const msg = messages?.[0];
   if (!msg || !msg.media) {
@@ -416,7 +526,7 @@ export async function getTelegramDownloadStream(db, account, remoteFileId) {
 export async function getTelegramThumbnailBuffer(db, account, remoteFileId, maxFallbackBytes = 15 * 1024 * 1024) {
   const client = await getTelegramClient(db, account);
   const { channelId, messageId } = parseRemoteId(remoteFileId, account.drive_folder_id);
-  const peer = await client.getInputEntity(channelId);
+  const peer = await resolveChannelInputEntity(client, channelId);
   const messages = await client.getMessages(peer, { ids: [messageId] });
   const msg = messages?.[0];
   if (!msg || !msg.media) return null;
@@ -447,16 +557,49 @@ export async function getTelegramThumbnailBuffer(db, account, remoteFileId, maxF
   return null;
 }
 
-export async function deleteFromTelegram(db, account, remoteFileId) {
-  const client = await getTelegramClient(db, account);
-  const { channelId, messageId } = parseRemoteId(remoteFileId, account.drive_folder_id);
-  if (!messageId) return;
-  try {
-    const peer = await client.getInputEntity(channelId);
-    await client.deleteMessages(peer, [messageId], { revoke: true });
-  } catch {
-    // Ignore if already deleted on Telegram
+export async function deleteFromTelegramBatch(db, account, remoteFileIds) {
+  const byChannel = new Map();
+  for (const remoteFileId of remoteFileIds || []) {
+    const { channelId, messageId } = parseRemoteId(remoteFileId, account.drive_folder_id);
+    if (!channelId || !Number.isFinite(messageId) || messageId <= 0) continue;
+    const key = String(channelId);
+    if (!byChannel.has(key)) byChannel.set(key, []);
+    byChannel.get(key).push(messageId);
   }
+  if (byChannel.size === 0) return 0;
+
+  const client = await getTelegramClient(db, account);
+  let deleted = 0;
+
+  for (const [channelId, msgIds] of byChannel.entries()) {
+    let peer;
+    try {
+      peer = await resolveChannelInputEntity(client, channelId);
+    } catch (err) {
+      if (isIgnorableDeleteError(err)) continue;
+      throw err;
+    }
+
+    // Telegram deleteMessages supports up to 100 IDs per RPC call
+    for (let i = 0; i < msgIds.length; i += 100) {
+      const chunk = msgIds.slice(i, i + 100);
+      try {
+        await withFloodWaitRetry(account.id, () =>
+          client.deleteMessages(peer, chunk, { revoke: true })
+        );
+        deleted += chunk.length;
+      } catch (err) {
+        if (isIgnorableDeleteError(err)) continue;
+        throw err;
+      }
+    }
+  }
+
+  return deleted;
+}
+
+export async function deleteFromTelegram(db, account, remoteFileId) {
+  return deleteFromTelegramBatch(db, account, [remoteFileId]);
 }
 
 export async function saveTelegramIndexSnapshot(db, account, jsonString) {

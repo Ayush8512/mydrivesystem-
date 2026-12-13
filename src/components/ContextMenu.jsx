@@ -280,6 +280,16 @@ export function ContextMenu({
               <Trash2 size={15} />
               <span>Move to Trash</span>
             </button>
+            <button
+              className="ctx-item danger"
+              onClick={() => {
+                onDeletePermanent({ kind: 'folder', item: folder });
+                onClose();
+              }}
+            >
+              <Trash2 size={15} />
+              <span>Delete Forever (Cloud too)</span>
+            </button>
           </>
         )}
 
@@ -368,6 +378,19 @@ export function ContextMenu({
                 Move {isMulti ? `${menu.files.length} files ` : ''}to Trash
               </span>
               <span className="ctx-shortcut">Del</span>
+            </button>
+            <button
+              className="ctx-item danger"
+              onClick={() => {
+                onDeletePermanent({ kind: 'files', ids: menu.files.map((f) => f.id) });
+                onClose();
+              }}
+            >
+              <Trash2 size={15} />
+              <span>
+                Delete Forever {isMulti ? `(${menu.files.length})` : '(Cloud too)'}
+              </span>
+              <span className="ctx-shortcut">Shift+Del</span>
             </button>
           </>
         )}

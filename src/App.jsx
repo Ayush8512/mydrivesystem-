@@ -874,10 +874,14 @@ export function App() {
             const res = await api.verifyTelegramLogin(payload);
             if (!res.needsPassword && res.pool) {
               setPool(res.pool);
-              notify(
-                `Connected ${res.handle} & created "UniDrive" Chat Folder in Telegram!`,
-                'success'
-              );
+              if (res.folderWarning) {
+                notify(`Connected ${res.handle}! (${res.folderWarning})`, 'info');
+              } else {
+                notify(
+                  `Connected ${res.handle} & created "UniDrive" Chat Folder in Telegram!`,
+                  'success'
+                );
+              }
             }
             return res;
           }}

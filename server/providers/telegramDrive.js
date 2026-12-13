@@ -55,14 +55,19 @@ async function addChannelToUniDriveFolder(client, channelPeerId) {
   const filters = Array.isArray(res) ? res : res?.filters || [];
 
   const existing = filters.find(
-    (f) => f instanceof Api.DialogFilter && getFilterTitleText(f) === TG_FOLDER_TITLE
+    (f) =>
+      (f instanceof Api.DialogFilter || f?.className === 'DialogFilter') &&
+      getFilterTitleText(f) === TG_FOLDER_TITLE
   );
 
   if (existing) {
     const alreadyIncluded = (existing.includePeers || []).some(
-      (p) => p.channelId && inputPeer.channelId && p.channelId.toString() === inputPeer.channelId.toString()
+      (p) =>
+        p.channelId &&
+        inputPeer.channelId &&
+        p.channelId.toString() === inputPeer.channelId.toString()
     );
-    if (alreadyIncluded) return existing.id;
+    if (alreadyIncluded) return { folderId: existing.id, folderWarning: null };
 
     const updated = new Api.DialogFilter({
       ...existing,
@@ -77,7 +82,7 @@ async function addChannelToUniDriveFolder(client, channelPeerId) {
         filter: updated,
       })
     );
-    return existing.id;
+    return { folderId: existing.id, folderWarning: null };
   }
 
   // Pick a free filter ID >= 2 (IDs 0 and 1 are reserved by Telegram)
@@ -94,13 +99,25 @@ async function addChannelToUniDriveFolder(client, channelPeerId) {
     excludePeers: [],
   });
 
-  await client.invoke(
-    new Api.messages.UpdateDialogFilter({
-      id: nextId,
-      filter: newFilter,
-    })
-  );
-  return nextId;
+  try {
+    await client.invoke(
+      new Api.messages.UpdateDialogFilter({
+        id: nextId,
+        filter: newFilter,
+      })
+    );
+    return { folderId: nextId, folderWarning: null };
+  } catch (err) {
+    const msg = `${err?.errorMessage || ''} ${err?.message || ''}`;
+    if (msg.includes('DIALOG_FILTERS_TOO_MUCH')) {
+      return {
+        folderId: null,
+        folderWarning:
+          'Your Telegram account already has the maximum number of Chat Folders (10 on free accounts). Storage still works using Private Channels; delete 1 unused folder in Telegram if you want the "UniDrive" sidebar folder.',
+      };
+    }
+    throw err;
+  }
 }
 
 async function createPrivateStorageChannel(client, title, about = 'UniDrive Cloud Storage Folder') {
@@ -116,8 +133,8 @@ async function createPrivateStorageChannel(client, title, about = 'UniDrive Clou
     throw new Error(`Telegram did not return channel info for "${title}"`);
   }
   const peerId = toPeerChannelId(chat);
-  await addChannelToUniDriveFolder(client, peerId);
-  return peerId;
+  const folderResult = await addChannelToUniDriveFolder(client, peerId);
+  return { channelId: peerId, folderWarning: folderResult.folderWarning };
 }
 
 async function ensureTelegramPoolWorkspace(client) {
@@ -128,8 +145,8 @@ async function ensureTelegramPoolWorkspace(client) {
 
   if (existingRoot) {
     const peerId = toPeerChannelId(existingRoot.entity);
-    await addChannelToUniDriveFolder(client, peerId);
-    return peerId;
+    const folderResult = await addChannelToUniDriveFolder(client, peerId);
+    return { channelId: peerId, folderWarning: folderResult.folderWarning };
   }
 
   return createPrivateStorageChannel(
@@ -211,7 +228,8 @@ export async function verifyTelegramLogin(db, { loginToken, phoneCode, password 
     const sessionStr = client.session.save();
 
     // 1st-time setup: create "UniDrive" Chat Folder + "UniDrive - Root" Private Channel
-    const rootChannelId = await ensureTelegramPoolWorkspace(client);
+    const workspace = await ensureTelegramPoolWorkspace(client);
+    const rootChannelId = workspace.channelId;
     pendingLogins.delete(loginToken);
 
     const handle = me?.username ? `@${me.username}` : phoneNumber;
@@ -261,7 +279,14 @@ export async function verifyTelegramLogin(db, { loginToken, phoneCode, password 
     }
 
     clientPool.set(accountId, client);
-    return { ok: true, accountId, handle, displayName, rootChannelId };
+    return {
+      ok: true,
+      accountId,
+      handle,
+      displayName,
+      rootChannelId,
+      folderWarning: workspace.folderWarning,
+    };
   } catch (err) {
     if (!String(err?.message).includes('SESSION_PASSWORD_NEEDED')) {
       // Keep pending login on wrong code/password until expiry so user can retry
@@ -303,7 +328,7 @@ export async function disconnectTelegramClient(accountId) {
 export async function createTelegramFolderChannel(db, account, folderName) {
   const client = await getTelegramClient(db, account);
   const title = `UniDrive - ${folderName}`.slice(0, 128);
-  const channelId = await createPrivateStorageChannel(client, title);
+  const { channelId } = await createPrivateStorageChannel(client, title);
   return channelId;
 }
 
@@ -336,7 +361,10 @@ export async function uploadToTelegram(
   { tempFilePath, fileName, channelId = null }
 ) {
   const client = await getTelegramClient(db, account);
-  const targetChannelId = channelId || account.drive_folder_id || (await ensureTelegramPoolWorkspace(client));
+  const targetChannelId =
+    channelId ||
+    account.drive_folder_id ||
+    (await ensureTelegramPoolWorkspace(client)).channelId;
 
   const peer = await client.getInputEntity(targetChannelId);
   const msg = await client.sendFile(peer, {

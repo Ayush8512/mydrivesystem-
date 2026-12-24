@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mtflute/mtflute.dart' as tg;
 import 'package:unidrive_mobile/models/models.dart';
 import 'package:unidrive_mobile/screens/connect_screen.dart';
 import 'package:unidrive_mobile/services/api_client.dart';
@@ -60,5 +63,43 @@ void main() {
     expect(find.text('PC Wi-Fi'), findsOneWidget);
     expect(find.text('Cloud'), findsOneWidget);
     expect(find.text('Send OTP & Connect Standalone'), findsOneWidget);
+  });
+
+  test('mtflute decodes PollObj and WallPaperNoFile with id before flags on wire', () {
+    // Wire layout for poll#966e2dbf id:long flags:# ...
+    final pollWire = tg.TlEncoder();
+    pollWire.writeCrc(0x966e2dbf);
+    pollWire.writeInt64(5432109876543210); // id BEFORE flags
+    pollWire.writeUint32(1 << 2); // multiple_choice (0x4)
+    tg.TextWithEntitiesObj(text: 'Pick', entities: const []).encode(pollWire);
+    pollWire.writeCrc(0x1cb5c415); // Vector<PollAnswer>
+    pollWire.writeInt32(1);
+    tg.PollAnswerObj(
+      text: tg.TextWithEntitiesObj(text: 'A', entities: const []),
+      option: Uint8List.fromList([0x30]),
+    ).encode(pollWire);
+    pollWire.writeInt64(999);
+
+    final decodedPoll = tg.decodeObject(tg.TlDecoder(pollWire.toBytes()));
+    expect(decodedPoll, isA<tg.PollObj>());
+    final p = decodedPoll as tg.PollObj;
+    expect(p.id, 5432109876543210);
+    expect(p.multipleChoice, true);
+    expect((p.question as tg.TextWithEntitiesObj).text, 'Pick');
+    expect(p.answers.length, 1);
+    expect(p.hash, 999);
+
+    // Wire layout for wallPaperNoFile#e0804116 id:long flags:# ...
+    final wpWire = tg.TlEncoder();
+    wpWire.writeCrc(0xe0804116);
+    wpWire.writeInt64(777); // id BEFORE flags
+    wpWire.writeUint32(1 << 2); // settings flag (0x4)
+    tg.WallPaperSettingsObj().encode(wpWire);
+
+    final decodedWp = tg.decodeObject(tg.TlDecoder(wpWire.toBytes()));
+    expect(decodedWp, isA<tg.WallPaperNoFile>());
+    final wp = decodedWp as tg.WallPaperNoFile;
+    expect(wp.id, 777);
+    expect(wp.settings, isA<tg.WallPaperSettingsObj>());
   });
 }

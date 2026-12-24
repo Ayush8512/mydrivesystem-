@@ -238,7 +238,7 @@ class StandaloneTelegramPool {
       sessionFile: sf.path,
       deviceModel: 'OmniDrive Mobile',
       systemVersion: Platform.operatingSystemVersion,
-      appVersion: '1.6.0',
+      appVersion: '1.6.1',
     );
     await c.connect();
     _client = c;
@@ -286,7 +286,7 @@ class StandaloneTelegramPool {
       sessionFile: sf.path,
       deviceModel: 'OmniDrive Mobile',
       systemVersion: Platform.operatingSystemVersion,
-      appVersion: '1.6.0',
+      appVersion: '1.6.1',
     );
     await client.connect();
     final sent = await client.sendCode(cleanPhone);
@@ -303,6 +303,9 @@ class StandaloneTelegramPool {
     String? phoneCode,
     String? password,
   }) async {
+    if (_authorized && _client != null) {
+      return (needsPassword: false, user: currentUser());
+    }
     final client = _pendingClient;
     if (client == null || _pendingCodeHash.isEmpty) {
       throw Exception('Session expired. Tap Send Code again.');
@@ -343,7 +346,10 @@ class StandaloneTelegramPool {
     }
 
     await _savePrefs();
-    await syncCatalog();
+    // Initial sync must not undo a completed Telegram login if a channel sync hits a transient error.
+    try {
+      await syncCatalog(pushSnapshot: false);
+    } catch (_) {}
     return (needsPassword: false, user: currentUser());
   }
 
@@ -360,27 +366,172 @@ class StandaloneTelegramPool {
     return int.parse(s);
   }
 
-  Future<Map<String, tg.Channel>> _loadUniDriveChannels(tg.MtpClient client) async {
-    final dialogs = await client.getDialogs(limit: 100);
-    final chats = switch (dialogs) {
-      tg.MessagesDialogsObj(:final chats) => chats,
-      tg.MessagesDialogsSlice(:final chats) => chats,
-      _ => <tg.Chat>[],
-    };
+  void _registerCandidateChat(tg.Chat chat, Map<String, tg.Channel> found) {
+    if (chat is tg.Channel && !chat.left) {
+      final peerId = _toPeerChannelId(chat.id);
+      if (chat.title == _rootTitle || chat.title.startsWith('UniDrive - ')) {
+        _channelCache[peerId] = chat;
+        found[peerId] = chat;
+        if (chat.title == _rootTitle) {
+          _rootChannelId = peerId;
+        }
+      }
+    }
+  }
 
+  Future<Map<String, tg.Channel>> _loadUniDriveChannels(tg.MtpClient client) async {
     _channelCache.clear();
     final found = <String, tg.Channel>{};
-    for (final chat in chats) {
-      if (chat is tg.Channel && !chat.left) {
-        final peerId = _toPeerChannelId(chat.id);
-        if (chat.title == _rootTitle || chat.title.startsWith('UniDrive - ')) {
-          _channelCache[peerId] = chat;
-          found[peerId] = chat;
-          if (chat.title == _rootTitle) {
-            _rootChannelId = peerId;
+    Object? primaryErr;
+    var anyDiscoverySucceeded = false;
+
+    // 1. Server-side search for "UniDrive" channels (avoids decoding unrelated chat messages).
+    try {
+      final searchRes = await client.invoke(
+        tg.ContactsSearchRequest(
+          broadcasts: true,
+          bots: false,
+          q: 'UniDrive',
+          limit: 100,
+        ),
+      );
+      anyDiscoverySucceeded = true;
+      if (searchRes is tg.ContactsFoundObj) {
+        for (final chat in searchRes.chats) {
+          _registerCandidateChat(chat, found);
+        }
+      }
+    } catch (e) {
+      primaryErr ??= e;
+    }
+
+    // 2. Inspect Telegram chat folders ("UniDrive") for pinned/included channel peers.
+    try {
+      final filtersRes = await client.invoke(tg.MessagesGetDialogFiltersRequest());
+      anyDiscoverySucceeded = true;
+      if (filtersRes is tg.MessagesDialogFiltersObj) {
+        final inputChannels = <tg.InputChannel>[];
+        final seenChannelIds = <int>{};
+        for (final f in filtersRes.filters) {
+          final peers = switch (f) {
+            tg.DialogFilterObj(:final includePeers, :final pinnedPeers) => [
+              ...includePeers,
+              ...pinnedPeers,
+            ],
+            tg.DialogFilterChatlist(:final includePeers, :final pinnedPeers) => [
+              ...includePeers,
+              ...pinnedPeers,
+            ],
+            _ => const <tg.InputPeer>[],
+          };
+          for (final p in peers) {
+            if (p is tg.InputPeerChannel && seenChannelIds.add(p.channelId)) {
+              inputChannels.add(
+                tg.InputChannelObj(channelId: p.channelId, accessHash: p.accessHash),
+              );
+            }
+          }
+        }
+        if (inputChannels.isNotEmpty) {
+          final chRes = await client.invoke(tg.ChannelsGetChannelsRequest(id: inputChannels));
+          final chats = switch (chRes) {
+            tg.MessagesChatsObj(:final chats) => chats,
+            tg.MessagesChatsSlice(:final chats) => chats,
+            _ => const <tg.Chat>[],
+          };
+          for (final chat in chats) {
+            _registerCandidateChat(chat, found);
           }
         }
       }
+    } catch (e) {
+      primaryErr ??= e;
+    }
+
+    // 3. Scan recent dialogs (paginated) as supplement/fallback, non-fatal if Search/Filters worked.
+    try {
+      var offsetDate = 0;
+      var offsetId = 0;
+      tg.InputPeer offsetPeer = tg.InputPeerEmpty();
+      for (var page = 0; page < 3; page++) {
+        final res = await client.invoke(
+          tg.MessagesGetDialogsRequest(
+            offsetDate: offsetDate,
+            offsetId: offsetId,
+            offsetPeer: offsetPeer,
+            limit: 100,
+            hash: 0,
+          ),
+        );
+        anyDiscoverySucceeded = true;
+        final List<tg.Dialog> dialogsList;
+        final List<tg.Message> msgsList;
+        final List<tg.Chat> chatsList;
+        final List<tg.User> usersList;
+        if (res is tg.MessagesDialogsObj) {
+          dialogsList = res.dialogs;
+          msgsList = res.messages;
+          chatsList = res.chats;
+          usersList = res.users;
+        } else if (res is tg.MessagesDialogsSlice) {
+          dialogsList = res.dialogs;
+          msgsList = res.messages;
+          chatsList = res.chats;
+          usersList = res.users;
+        } else {
+          break;
+        }
+        client.cache.updateFromUsers(usersList);
+        client.cache.updateFromChats(chatsList);
+        for (final chat in chatsList) {
+          _registerCandidateChat(chat, found);
+        }
+        if (dialogsList.length < 100) break;
+
+        final lastDialog = dialogsList.last;
+        tg.Peer? lastPeer;
+        int? lastTopMsgId;
+        if (lastDialog is tg.DialogObj) {
+          lastPeer = lastDialog.peer;
+          lastTopMsgId = lastDialog.topMessage;
+        } else if (lastDialog is tg.DialogFolder) {
+          lastPeer = lastDialog.peer;
+          lastTopMsgId = lastDialog.topMessage;
+        }
+        if (lastPeer == null || lastTopMsgId == null) break;
+
+        int? nextDate;
+        for (final m in msgsList) {
+          if (m is tg.MessageObj && m.id == lastTopMsgId) {
+            nextDate = m.date;
+            break;
+          } else if (m is tg.MessageService && m.id == lastTopMsgId) {
+            nextDate = m.date;
+            break;
+          }
+        }
+        if (nextDate == null || nextDate == offsetDate) break;
+        offsetDate = nextDate;
+        offsetId = lastTopMsgId;
+        offsetPeer = switch (lastPeer) {
+          tg.PeerUser(:final userId) => tg.InputPeerUser(
+            userId: userId,
+            accessHash: client.cache.getUserAccessHash(userId),
+          ),
+          tg.PeerChat(:final chatId) => tg.InputPeerChat(chatId: chatId),
+          tg.PeerChannel(:final channelId) => tg.InputPeerChannel(
+            channelId: channelId,
+            accessHash: client.cache.getChannelAccessHash(channelId),
+          ),
+          _ => tg.InputPeerEmpty(),
+        };
+      }
+    } catch (e) {
+      primaryErr ??= e;
+    }
+
+    if (!anyDiscoverySucceeded && primaryErr != null) {
+      throw primaryErr;
     }
     return found;
   }
@@ -572,6 +723,7 @@ class StandaloneTelegramPool {
     // 2. Scan each channel history & look for latest unidrive-index.json + file messages
     Map<String, dynamic>? latestSnapshot;
     var latestSnapMsgId = -1;
+    Object? historyErr;
 
     for (final entry in _channelCache.entries) {
       final peerId = entry.key;
@@ -580,69 +732,86 @@ class StandaloneTelegramPool {
 
       var offsetId = 0;
       var channelComplete = true;
-      for (var page = 0; page < 50; page++) {
-        final hist = await client.getHistory(peer: peer, limit: 100, offsetId: offsetId);
-        final msgs = switch (hist) {
-          tg.MessagesMessagesObj(:final messages) => messages,
-          tg.MessagesMessagesSlice(:final messages) => messages,
-          tg.MessagesChannelMessages(:final messages) => messages,
-          _ => <tg.Message>[],
-        };
-        if (msgs.isEmpty) break;
+      try {
+        for (var page = 0; page < 50; page++) {
+          final hist = await client.getHistory(peer: peer, limit: 100, offsetId: offsetId);
+          final msgs = switch (hist) {
+            tg.MessagesMessagesObj(:final messages) => messages,
+            tg.MessagesMessagesSlice(:final messages) => messages,
+            tg.MessagesChannelMessages(:final messages) => messages,
+            _ => <tg.Message>[],
+          };
+          if (msgs.isEmpty) break;
 
-        for (final m in msgs) {
-          if (m is! tg.MessageObj) continue;
-          final media = m.media;
-          if (media == null) continue;
+          for (final m in msgs) {
+            if (m is! tg.MessageObj) continue;
+            final media = m.media;
+            if (media == null) continue;
 
-          if (media is tg.MessageMediaDocument && media.document is tg.DocumentObj) {
-            final doc = media.document as tg.DocumentObj;
-            final rawName = _docFileName(doc) ?? 'file_${m.id}';
-            if (m.message.trim() == '#UNIDRIVE_INDEX_V1' || rawName == 'unidrive-index.json') {
-              if (peerId == _rootChannelId && m.id > latestSnapMsgId) {
-                try {
-                  final loc = tg.InputDocumentFileLocation(
-                    id: doc.id,
-                    accessHash: doc.accessHash,
-                    fileReference: doc.fileReference,
-                    thumbSize: '',
-                  );
-                  final bytes = await client.downloadFile(loc, dcId: doc.dcId, size: doc.size);
-                  final decoded = jsonDecode(utf8.decode(bytes));
-                  if (decoded is Map<String, dynamic>) {
-                    latestSnapshot = decoded;
-                    latestSnapMsgId = m.id;
-                  }
-                } catch (_) {}
+            if (media is tg.MessageMediaDocument && media.document is tg.DocumentObj) {
+              final doc = media.document as tg.DocumentObj;
+              final rawName = _docFileName(doc) ?? 'file_${m.id}';
+              if (m.message.trim() == '#UNIDRIVE_INDEX_V1' || rawName == 'unidrive-index.json') {
+                if (peerId == _rootChannelId && m.id > latestSnapMsgId) {
+                  try {
+                    final loc = tg.InputDocumentFileLocation(
+                      id: doc.id,
+                      accessHash: doc.accessHash,
+                      fileReference: doc.fileReference,
+                      thumbSize: '',
+                    );
+                    final bytes = await client.downloadFile(loc, dcId: doc.dcId, size: doc.size);
+                    final decoded = jsonDecode(utf8.decode(bytes));
+                    if (decoded is Map<String, dynamic>) {
+                      latestSnapshot = decoded;
+                      latestSnapMsgId = m.id;
+                    }
+                  } catch (_) {}
+                }
+                continue;
               }
-              continue;
-            }
 
-            final remoteId = '$peerId:${m.id}';
-            liveRemoteIds.add(remoteId);
-            final parsed = parseTelegramCaption(m.message, rawName);
-            String? folderId = parsed.folderPath != null && parsed.folderPath!.isNotEmpty
-                ? await _ensureNestedFolderPath(parsed.folderPath!)
-                : channelToFolderId[peerId];
+              final remoteId = '$peerId:${m.id}';
+              liveRemoteIds.add(remoteId);
+              final parsed = parseTelegramCaption(m.message, rawName);
+              String? folderId = parsed.folderPath != null && parsed.folderPath!.isNotEmpty
+                  ? await _ensureNestedFolderPath(parsed.folderPath!)
+                  : channelToFolderId[peerId];
 
-            if (!knownRemoteIds.contains(remoteId)) {
-              final id = 'fil-${_newId()}';
-              final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
-              _files[id] = {
-                'id': id,
-                'folder_id': folderId,
-                'name': parsed.fileName,
-                'mime_type': doc.mimeType,
-                'size': doc.size,
-                'account_id': 'tg-standalone',
-                'account_email': handle,
-                'account_provider': 'telegram',
-                'remote_file_id': remoteId,
-                'starred': 0,
-                'trashed_at': null,
-                'created_at': ts,
-                'updated_at': ts,
-                'tg': {
+              if (!knownRemoteIds.contains(remoteId)) {
+                final id = 'fil-${_newId()}';
+                final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
+                _files[id] = {
+                  'id': id,
+                  'folder_id': folderId,
+                  'name': parsed.fileName,
+                  'mime_type': doc.mimeType,
+                  'size': doc.size,
+                  'account_id': 'tg-standalone',
+                  'account_email': handle,
+                  'account_provider': 'telegram',
+                  'remote_file_id': remoteId,
+                  'starred': 0,
+                  'trashed_at': null,
+                  'created_at': ts,
+                  'updated_at': ts,
+                  'tg': {
+                    'kind': 'doc',
+                    'id': doc.id,
+                    'accessHash': doc.accessHash,
+                    'fileReference': base64Encode(doc.fileReference),
+                    'dcId': doc.dcId,
+                    'thumbSize': _bestThumbSize(doc.thumbs),
+                    'peerId': peerId,
+                    'msgId': m.id,
+                  },
+                };
+                knownRemoteIds.add(remoteId);
+                recoveredFiles++;
+              } else {
+                // Refresh fileReference & tg metadata for fast cached thumbnails
+                final existing = _files.values.firstWhere((f) => f['remote_file_id'] == remoteId);
+                existing['tg'] = {
                   'kind': 'doc',
                   'id': doc.id,
                   'accessHash': doc.accessHash,
@@ -651,78 +820,71 @@ class StandaloneTelegramPool {
                   'thumbSize': _bestThumbSize(doc.thumbs),
                   'peerId': peerId,
                   'msgId': m.id,
-                },
-              };
-              knownRemoteIds.add(remoteId);
-              recoveredFiles++;
-            } else {
-              // Refresh fileReference & tg metadata for fast cached thumbnails
-              final existing = _files.values.firstWhere((f) => f['remote_file_id'] == remoteId);
-              existing['tg'] = {
-                'kind': 'doc',
-                'id': doc.id,
-                'accessHash': doc.accessHash,
-                'fileReference': base64Encode(doc.fileReference),
-                'dcId': doc.dcId,
-                'thumbSize': _bestThumbSize(doc.thumbs),
-                'peerId': peerId,
-                'msgId': m.id,
-              };
-            }
-          } else if (media is tg.MessageMediaPhoto && media.photo is tg.PhotoObj) {
-            final photo = media.photo as tg.PhotoObj;
-            final remoteId = '$peerId:${m.id}';
-            liveRemoteIds.add(remoteId);
-            final parsed = parseTelegramCaption(m.message, 'photo_${m.id}.jpg');
-            String? folderId = parsed.folderPath != null && parsed.folderPath!.isNotEmpty
-                ? await _ensureNestedFolderPath(parsed.folderPath!)
-                : channelToFolderId[peerId];
-            if (!knownRemoteIds.contains(remoteId)) {
-              final id = 'fil-${_newId()}';
-              final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
-              _files[id] = {
-                'id': id,
-                'folder_id': folderId,
-                'name': parsed.fileName,
-                'mime_type': 'image/jpeg',
-                'size': 0,
-                'account_id': 'tg-standalone',
-                'account_email': handle,
-                'account_provider': 'telegram',
-                'remote_file_id': remoteId,
-                'starred': 0,
-                'trashed_at': null,
-                'created_at': ts,
-                'updated_at': ts,
-                'tg': {
-                  'kind': 'photo',
-                  'id': photo.id,
-                  'accessHash': photo.accessHash,
-                  'fileReference': base64Encode(photo.fileReference),
-                  'dcId': photo.dcId,
-                  'thumbSize': _bestThumbSize(photo.sizes),
-                  'peerId': peerId,
-                  'msgId': m.id,
-                },
-              };
-              knownRemoteIds.add(remoteId);
-              recoveredFiles++;
+                };
+              }
+            } else if (media is tg.MessageMediaPhoto && media.photo is tg.PhotoObj) {
+              final photo = media.photo as tg.PhotoObj;
+              final remoteId = '$peerId:${m.id}';
+              liveRemoteIds.add(remoteId);
+              final parsed = parseTelegramCaption(m.message, 'photo_${m.id}.jpg');
+              String? folderId = parsed.folderPath != null && parsed.folderPath!.isNotEmpty
+                  ? await _ensureNestedFolderPath(parsed.folderPath!)
+                  : channelToFolderId[peerId];
+              if (!knownRemoteIds.contains(remoteId)) {
+                final id = 'fil-${_newId()}';
+                final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
+                _files[id] = {
+                  'id': id,
+                  'folder_id': folderId,
+                  'name': parsed.fileName,
+                  'mime_type': 'image/jpeg',
+                  'size': 0,
+                  'account_id': 'tg-standalone',
+                  'account_email': handle,
+                  'account_provider': 'telegram',
+                  'remote_file_id': remoteId,
+                  'starred': 0,
+                  'trashed_at': null,
+                  'created_at': ts,
+                  'updated_at': ts,
+                  'tg': {
+                    'kind': 'photo',
+                    'id': photo.id,
+                    'accessHash': photo.accessHash,
+                    'fileReference': base64Encode(photo.fileReference),
+                    'dcId': photo.dcId,
+                    'thumbSize': _bestThumbSize(photo.sizes),
+                    'peerId': peerId,
+                    'msgId': m.id,
+                  },
+                };
+                knownRemoteIds.add(remoteId);
+                recoveredFiles++;
+              }
             }
           }
-        }
 
-        final last = msgs.last;
-        if (last is tg.MessageObj) {
-          offsetId = last.id;
-        } else {
-          break;
+          final last = msgs.last;
+          if (last is tg.MessageObj) {
+            offsetId = last.id;
+          } else {
+            break;
+          }
+          if (msgs.length < 100) break;
+          if (page == 49) channelComplete = false;
         }
-        if (msgs.length < 100) break;
-        if (page == 49) channelComplete = false;
+      } catch (e) {
+        channelComplete = false;
+        historyErr ??= e;
       }
       if (channelComplete) {
         completeChannels.add(peerId);
       }
+    }
+    if (historyErr != null && _channelCache.isNotEmpty && completeChannels.isEmpty && recoveredFiles == 0 && _files.isEmpty) {
+      await _saveCatalog();
+      await _savePrefs();
+      throw historyErr;
     }
 
     // Reconcile files permanently deleted on Desktop/other devices

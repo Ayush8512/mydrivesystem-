@@ -50,26 +50,48 @@ function isIgnorableDeleteError(err) {
   );
 }
 
-async function withFloodWaitRetry(accountId, fn, { onCooldown = null, maxAutoWaitSec = 180, retries = 3 } = {}) {
+async function sleepInterruptible(ms, shouldStop = null) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (shouldStop?.()) {
+      const err = new Error('Upload paused');
+      err.code = 'UPLOAD_PAUSED';
+      throw err;
+    }
+    await sleep(Math.min(250, Math.max(20, end - Date.now())));
+  }
+}
+
+async function withFloodWaitRetry(
+  accountId,
+  fn,
+  { onCooldown = null, maxAutoWaitSec = 180, retries = 3, shouldStop = null } = {}
+) {
   let attempt = 0;
   while (true) {
+    if (shouldStop?.()) {
+      const err = new Error('Upload paused');
+      err.code = 'UPLOAD_PAUSED';
+      throw err;
+    }
     const existingUntil = accountCooldownUntil.get(accountId) || 0;
     if (existingUntil > Date.now()) {
       const waitSec = Math.ceil((existingUntil - Date.now()) / 1000);
       if (onCooldown) onCooldown(waitSec);
-      await sleep(existingUntil - Date.now() + 150);
+      await sleepInterruptible(existingUntil - Date.now() + 150, shouldStop);
     }
 
     try {
       return await fn();
     } catch (err) {
+      if (err?.code === 'UPLOAD_PAUSED') throw err;
       const waitSec = parseFloodWaitSeconds(err);
       if (waitSec > 0 && attempt < retries && waitSec <= maxAutoWaitSec) {
         attempt++;
         const waitMs = (waitSec + 1) * 1000;
         accountCooldownUntil.set(accountId, Date.now() + waitMs);
         if (onCooldown) onCooldown(waitSec + 1);
-        await sleep(waitMs);
+        await sleepInterruptible(waitMs, shouldStop);
         continue;
       }
       throw err;
@@ -501,14 +523,25 @@ export function parseTelegramCaption(caption = '', fallbackName = '') {
 export async function uploadToTelegram(
   db,
   account,
-  { tempFilePath, fileName, channelId = null, folderPath = '', onProgress = null, onCooldown = null }
+  {
+    tempFilePath,
+    fileName,
+    channelId = null,
+    folderPath = '',
+    onProgress = null,
+    onCooldown = null,
+    shouldStop = null,
+  }
 ) {
   const { Api } = await getGramJs();
   const client = await getTelegramClient(db, account);
   const targetChannelId =
     channelId ||
     account.drive_folder_id ||
-    (await withFloodWaitRetry(account.id, () => ensureTelegramPoolWorkspace(client), { onCooldown })).channelId;
+    (await withFloodWaitRetry(account.id, () => ensureTelegramPoolWorkspace(client), {
+      onCooldown,
+      shouldStop,
+    })).channelId;
 
   const stat = fs.statSync(tempFilePath);
   const totalBytes = stat.size;
@@ -535,7 +568,7 @@ export async function uploadToTelegram(
           : undefined,
         attributes: [new Api.DocumentAttributeFilename({ fileName })],
       }),
-    { onCooldown }
+    { onCooldown, shouldStop }
   );
 
   return {
@@ -673,7 +706,7 @@ export async function saveTelegramIndexSnapshot(db, account, jsonString) {
 
 export async function scanTelegramPoolAccount(db, account) {
   const client = await getTelegramClient(db, account);
-  const dialogs = await client.getDialogs({ limit: 200 });
+  const dialogs = await client.getDialogs({ limit: 400 });
   const poolChannels = dialogs.filter(
     (d) =>
       d.isChannel &&
@@ -684,6 +717,8 @@ export async function scanTelegramPoolAccount(db, account) {
   let latestSnapshotDate = 0;
   const discoveredChannels = [];
   const discoveredFiles = [];
+  const scannedChannelIds = [];
+  let scanComplete = true;
 
   for (const dialog of poolChannels) {
     const channelPeerId = toPeerChannelId(dialog.entity);
@@ -695,7 +730,10 @@ export async function scanTelegramPoolAccount(db, account) {
     }
 
     const peer = await client.getInputEntity(channelPeerId);
-    for await (const msg of client.iterMessages(peer, { limit: 1000 })) {
+    let countInChannel = 0;
+    const MAX_PER_CHANNEL = 5000;
+    for await (const msg of client.iterMessages(peer, { limit: MAX_PER_CHANNEL })) {
+      countInChannel++;
       if (!msg?.media?.document) continue;
       const doc = msg.media.document;
       const nameAttr = (doc.attributes || []).find(
@@ -730,7 +768,12 @@ export async function scanTelegramPoolAccount(db, account) {
         createdAt: msg.date ? new Date(msg.date * 1000).toISOString() : new Date().toISOString(),
       });
     }
+    if (countInChannel >= MAX_PER_CHANNEL) {
+      scanComplete = false;
+    } else {
+      scannedChannelIds.push(channelPeerId);
+    }
   }
 
-  return { latestSnapshot, discoveredChannels, discoveredFiles };
+  return { latestSnapshot, discoveredChannels, discoveredFiles, scanComplete, scannedChannelIds };
 }

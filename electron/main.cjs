@@ -59,13 +59,13 @@ async function startBackend() {
   expressApp = await createApp();
 
   await new Promise((resolve) => {
-    httpServer = expressApp.listen(serverPort, '127.0.0.1', () => {
+    httpServer = expressApp.listen(serverPort, '0.0.0.0', () => {
       serverPort = httpServer.address().port;
       resolve();
     });
     httpServer.on('error', () => {
       // Fallback to random available port if 4000 is already occupied
-      httpServer = expressApp.listen(0, '127.0.0.1', () => {
+      httpServer = expressApp.listen(0, '0.0.0.0', () => {
         serverPort = httpServer.address().port;
         resolve();
       });

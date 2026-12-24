@@ -30,6 +30,7 @@ export const api = {
     request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
   desktopAutoLogin: () => request('/api/auth/desktop-auto', { method: 'POST' }),
+  createPairCode: () => request('/api/auth/pair-code', { method: 'POST' }),
 
   getOverview: () => request('/api/overview'),
   getSettings: () => request('/api/settings'),
@@ -54,6 +55,8 @@ export const api = {
   syncAllAccounts: () => request('/api/accounts/sync-all', { method: 'POST' }),
   syncAccount: (id) => request(`/api/accounts/${id}/sync`, { method: 'POST' }),
   backupToCloud: () => request('/api/accounts/backup-cloud', { method: 'POST' }),
+  syncCatalog: () => request('/api/accounts/sync-catalog', { method: 'POST' }),
+  autoSyncCatalog: () => request('/api/accounts/auto-sync', { method: 'POST' }),
   recoverAccount: (id) => request(`/api/accounts/${id}/recover`, { method: 'POST' }),
   deleteAccount: (id, force = false) =>
     request(`/api/accounts/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
@@ -137,6 +140,10 @@ export const api = {
     }),
 
   getUploadQueue: () => request('/api/drive/queue'),
+  pauseUploadJob: (id) => request(`/api/drive/queue/${id}/pause`, { method: 'POST' }),
+  resumeUploadJob: (id) => request(`/api/drive/queue/${id}/resume`, { method: 'POST' }),
+  pauseAllUploads: () => request('/api/drive/queue/pause-all', { method: 'POST' }),
+  resumeAllUploads: () => request('/api/drive/queue/resume-all', { method: 'POST' }),
   retryUploadJob: (id) => request(`/api/drive/queue/${id}/retry`, { method: 'POST' }),
   retryFailedUploads: () => request('/api/drive/queue/retry-failed', { method: 'POST' }),
   cancelUploadJob: (id) => request(`/api/drive/queue/${id}`, { method: 'DELETE' }),

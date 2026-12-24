@@ -4,10 +4,21 @@ import {
   clearSessionCookie,
   hashPassword,
   isDesktopAvailable,
+  isLoopbackRequest,
+  requireAuth,
   setSessionCookie,
   signSession,
   verifyPassword,
 } from '../auth.js';
+
+const pendingPairCodes = new Map();
+
+function prunePairCodes() {
+  const now = Date.now();
+  for (const [code, entry] of pendingPairCodes.entries()) {
+    if (entry.expiresAt <= now) pendingPairCodes.delete(code);
+  }
+}
 
 export function createAuthRouter(db) {
   const router = express.Router();
@@ -75,10 +86,12 @@ export function createAuthRouter(db) {
         'SELECT id, email, name, role, created_at FROM users WHERE id = ?',
         [id]
       );
-      setSessionCookie(res, signSession(user.id));
+      const token = signSession(user.id);
+      setSessionCookie(res, token);
 
       res.status(201).json({
         user,
+        token,
         desktopAvailable: isDesktopAvailable(),
       });
     } catch (err) {
@@ -98,7 +111,8 @@ export function createAuthRouter(db) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
 
-      setSessionCookie(res, signSession(userRow.id));
+      const token = signSession(userRow.id);
+      setSessionCookie(res, token);
       res.json({
         user: {
           id: userRow.id,
@@ -107,6 +121,7 @@ export function createAuthRouter(db) {
           role: userRow.role,
           created_at: userRow.created_at,
         },
+        token,
         desktopAvailable: isDesktopAvailable(),
       });
     } catch (err) {
@@ -119,10 +134,15 @@ export function createAuthRouter(db) {
     res.json({ ok: true });
   });
 
-  router.post('/desktop-auto', async (_req, res, next) => {
+  router.post('/desktop-auto', async (req, res, next) => {
     try {
       if (!isDesktopAvailable()) {
         return res.status(403).json({ error: 'Desktop auto-login is disabled in cloud mode.' });
+      }
+      if (!isLoopbackRequest(req)) {
+        return res
+          .status(403)
+          .json({ error: 'Use a 6-digit pairing code or password to sign in from another device.' });
       }
 
       let user = await db.get(
@@ -157,10 +177,52 @@ export function createAuthRouter(db) {
         );
       }
 
-      setSessionCookie(res, signSession(user.id));
+      const token = signSession(user.id);
+      setSessionCookie(res, token);
       res.json({
         user,
+        token,
         desktopAvailable: true,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/pair-code', requireAuth, (req, res) => {
+    prunePairCodes();
+    const code = String(crypto.randomInt(100000, 999999));
+    pendingPairCodes.set(code, {
+      userId: req.user.id,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+    res.json({ code, expiresInSec: 300 });
+  });
+
+  router.post('/pair-login', async (req, res, next) => {
+    try {
+      prunePairCodes();
+      const code = String(req.body?.code || '').trim();
+      const entry = pendingPairCodes.get(code);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        return res.status(401).json({ error: 'Invalid or expired pairing code. Generate a new code in Desktop Settings.' });
+      }
+      pendingPairCodes.delete(code);
+
+      const user = await db.get(
+        'SELECT id, email, name, role, created_at FROM users WHERE id = ?',
+        [entry.userId]
+      );
+      if (!user) {
+        return res.status(404).json({ error: 'Workspace user not found.' });
+      }
+
+      const token = signSession(user.id);
+      setSessionCookie(res, token);
+      res.json({
+        user,
+        token,
+        desktopAvailable: isDesktopAvailable(),
       });
     } catch (err) {
       next(err);

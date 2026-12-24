@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OmniDrive Pool (UniDrive) — Desktop &amp; Mobile Cloud Pool</title>
+    <meta
+      name="description"
+      content="Merge unlimited Telegram storage and 15 GB Google Drive accounts into one unified drive across Windows Desktop and Android/iOS Mobile."
+    />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="nav-wrap">
+      <nav class="nav container">
+        <a class="brand" href="#">
+          <img src="/icon.png" alt="OmniDrive Pool" class="brand-logo" />
+          <span>OmniDrive Pool</span>
+          <span class="version-pill" id="latest-tag">v1.6.0</span>
+        </a>
+        <div class="nav-links">
+          <a href="#downloads">Downloads</a>
+          <a href="#features">Features</a>
+          <a href="#sync-guide">How Sync Works</a>
+          <a
+            href="https://github.com/Ayush8512/mydrivesystem-"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-ghost"
+          >
+            GitHub
+          </a>
+        </div>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero container">
+        <div class="hero-badge">Open Source • Windows Desktop + Android Mobile</div>
+        <h1>
+          One Unified Drive.<br />
+          <span class="gradient-text">Unlimited Telegram + Google Drive Pool.</span>
+        </h1>
+        <p class="hero-sub">
+          Combine unlimited Telegram cloud channels (up to 2–4 GB per file) with multiple 15 GB
+          Google Drive accounts into a single fast workspace. Pause &amp; resume huge uploads,
+          mount as a local Windows Drive, and run standalone on Android with automatic desktop sync.
+        </p>
+
+        <div class="download-grid" id="downloads">
+          <article class="dl-card featured">
+            <div class="dl-top">
+              <span class="platform-tag win">Windows Desktop</span>
+              <span class="dl-meta" id="win-meta">v1.6.0 • x64 Installer</span>
+            </div>
+            <h2>UniDrive Desktop (.exe)</h2>
+            <p>
+              Includes background queue with Pause/Start, 2-way Windows Explorer folder &amp; drive
+              mount, thumbnail cache, and 6-digit phone Wi-Fi pairing.
+            </p>
+            <div class="dl-actions">
+              <a
+                id="btn-win-exe"
+                class="btn btn-primary"
+                href="https://github.com/Ayush8512/mydrivesystem-/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Download Windows Setup (.exe)
+              </a>
+              <a
+                id="btn-win-appx"
+                class="btn btn-secondary"
+                href="https://github.com/Ayush8512/mydrivesystem-/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Store Package (.appx)
+              </a>
+            </div>
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-top">
+              <span class="platform-tag android">Android &amp; iOS Mobile</span>
+              <span class="dl-meta" id="apk-meta">v1.6.0 • Standalone + Sync</span>
+            </div>
+            <h2>OmniDrive Mobile (.apk)</h2>
+            <p>
+              Works standalone directly with Telegram on 4G/5G/Wi-Fi even when your PC is off, OR
+              pairs with your PC over Wi-Fi using a 6-digit code.
+            </p>
+            <div class="dl-actions">
+              <a
+                id="btn-android-apk"
+                class="btn btn-emerald"
+                href="https://github.com/Ayush8512/mydrivesystem-/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Download Android APK
+              </a>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/Ayush8512/mydrivesystem-/tree/main/mobile"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                iOS / Flutter Source
+              </a>
+            </div>
+          </article>
+        </div>
+
+        <p class="release-status" id="release-status">
+          Checking latest GitHub release assets...
+        </p>
+      </section>
+
+      <section class="features container" id="features">
+        <div class="section-head">
+          <h2>Built for Massive Libraries</h2>
+          <p>Designed around real-world multi-gigabyte video lectures, photo archives, and folders.</p>
+        </div>
+        <div class="feature-grid">
+          <div class="f-card">
+            <h3>Pause &amp; Start Queue</h3>
+            <p>
+              Upload hundreds of files in one batch, pause anytime without losing staged files or
+              progress, and hit Start whenever you want to continue.
+            </p>
+          </div>
+          <div class="f-card">
+            <h3>Standalone Mobile Engine</h3>
+            <p>
+              Log in with your Telegram account directly inside the Android app—browse, preview,
+              upload, and download anywhere even with your PC switched off.
+            </p>
+          </div>
+          <div class="f-card">
+            <h3>2-Way Desktop &amp; Mobile Sync</h3>
+            <p>
+              Folder hierarchy tags (<code>[UniDrive|folder:...]</code>) and
+              <code>unidrive-index.json</code> snapshots keep phone and PC libraries unified.
+            </p>
+          </div>
+          <div class="f-card">
+            <h3>Telegram + Google Drive Merger</h3>
+            <p>
+              Automatically picks the best destination node (Unlimited Telegram or Most-Free-Space
+              Google Drive) with automatic flood-wait pacing.
+            </p>
+          </div>
+          <div class="f-card">
+            <h3>Windows Explorer Drive</h3>
+            <p>
+              Mount your cloud pool as a drive letter on Windows for drag-and-drop access directly
+              from File Explorer.
+            </p>
+          </div>
+          <div class="f-card">
+            <h3>Private &amp; Encrypted</h3>
+            <p>
+              Your credentials and sessions stay encrypted locally on your own device using
+              AES-256-GCM—no third-party storage server required.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="guide container" id="sync-guide">
+        <div class="section-head">
+          <h2>Quick Setup Guide</h2>
+          <p>Three flexible ways to use OmniDrive Pool across phone and laptop.</p>
+        </div>
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <h3>Desktop Mode (Windows)</h3>
+            <p>
+              Install <strong>UniDrive Setup (.exe)</strong>, connect Telegram or Google Drive, and
+              drop folders right into your pool. Click <strong>Sync Mobile &amp; Cloud Catalog</strong>
+              to push your latest folder index.
+            </p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <h3>Phone Standalone (PC Off)</h3>
+            <p>
+              Open <strong>OmniDrive Mobile</strong>, choose the <strong>Standalone</strong> tab, and
+              sign in with Telegram. Every folder and lecture from Desktop appears automatically!
+            </p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <h3>PC Wi-Fi Fast Mode</h3>
+            <p>
+              At home on Wi-Fi, open Desktop <strong>OAuth Setup</strong>, generate a
+              <strong>6-Digit Phone Pairing Code</strong>, and connect your phone for full Google
+              Drive + Windows Sync queue control.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer container">
+      <div>OmniDrive Pool (UniDrive) • Built by Ayush_8512</div>
+      <div class="footer-links">
+        <a
+          href="https://github.com/Ayush8512/mydrivesystem-/blob/main/PRIVACY.md"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Privacy Policy
+        </a>
+        <a
+          href="https://github.com/Ayush8512/mydrivesystem-/releases"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          All Releases
+        </a>
+      </div>
+    </footer>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

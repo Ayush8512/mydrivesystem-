@@ -24,6 +24,7 @@ export function NodesView({
   onConnectTelegram,
   onSyncAll,
   onBackupToCloud,
+  onSyncCatalog,
   onRecoverAccount,
   onSyncOne,
   onDeleteAccount,
@@ -144,6 +145,16 @@ export function NodesView({
           >
             <RefreshCw size={15} />
             Sync Quotas
+          </button>
+
+          <button
+            className="btn btn-secondary"
+            onClick={onSyncCatalog}
+            disabled={pool.telegramCount + pool.googleCount === 0}
+            title="Pull files/folders uploaded from Mobile & push latest index snapshot to Cloud"
+          >
+            <CloudDownload size={15} />
+            Sync Mobile &amp; Cloud Catalog
           </button>
 
           <button

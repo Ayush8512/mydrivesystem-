@@ -3,17 +3,20 @@ import express from 'express';
 import { encryptJson } from '../crypto.js';
 import { requireAuth } from '../auth.js';
 import { getPoolSummary } from '../allocator.js';
-import { recoverAccountCatalog } from '../recovery.js';
+import {
+  autoSyncUserCatalogIfDue,
+  pushUserCloudSnapshot,
+  recoverAccountCatalog,
+  syncUserCatalog,
+} from '../recovery.js';
 import {
   buildAuthUrl,
   ensurePoolFolder,
   exchangeCodeForProfileAndQuota,
-  saveGoogleIndexSnapshot,
   syncGoogleQuota,
 } from '../providers/googleDrive.js';
 import {
   disconnectTelegramClient,
-  saveTelegramIndexSnapshot,
   startTelegramLogin,
   syncTelegramAccount,
   verifyTelegramLogin,
@@ -291,46 +294,6 @@ export function createAccountsRouter(db) {
   router.post('/backup-cloud', requireAuth, async (req, res, next) => {
     try {
       const userId = req.user.id;
-      const folders = await db.all('SELECT * FROM folders WHERE user_id = ?', [userId]);
-      const files = await db.all(
-        `SELECT f.*, a.provider AS account_provider, a.email AS account_email
-         FROM files f
-         JOIN accounts a ON a.id = f.account_id
-         WHERE f.user_id = ?`,
-        [userId]
-      );
-
-      const snapshot = {
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        folders: folders.map((fl) => ({
-          id: fl.id,
-          parent_id: fl.parent_id,
-          name: fl.name,
-          telegram_channel_id: fl.telegram_channel_id,
-          starred: fl.starred,
-          trashed_at: fl.trashed_at,
-          created_at: fl.created_at,
-          updated_at: fl.updated_at,
-        })),
-        files: files.map((f) => ({
-          id: f.id,
-          folder_id: f.folder_id,
-          name: f.name,
-          mime_type: f.mime_type,
-          size: f.size,
-          account_provider: f.account_provider,
-          account_email: f.account_email,
-          remote_file_id: f.remote_file_id,
-          checksum_sha256: f.checksum_sha256,
-          starred: f.starred,
-          trashed_at: f.trashed_at,
-          created_at: f.created_at,
-          updated_at: f.updated_at,
-        })),
-      };
-
-      const json = JSON.stringify(snapshot);
       const targets = await db.all(
         "SELECT * FROM accounts WHERE user_id = ? AND status = 'active' AND provider IN ('telegram', 'google')",
         [userId]
@@ -342,20 +305,43 @@ export function createAccountsRouter(db) {
           .json({ error: 'Connect a Telegram or Google Drive account first to store cloud backups.' });
       }
 
-      const savedTo = [];
-      for (const acc of targets) {
-        if (acc.provider === 'telegram') {
-          await saveTelegramIndexSnapshot(db, acc, json);
-          savedTo.push(acc.email);
-        } else if (acc.provider === 'google') {
-          await saveGoogleIndexSnapshot(db, acc, json);
-          savedTo.push(acc.email);
-        }
-      }
-
-      res.json({ ok: true, savedTo, foldersCount: folders.length, filesCount: files.length });
+      const pushed = await pushUserCloudSnapshot(db, userId);
+      res.json({ ok: true, ...pushed });
     } catch (err) {
       next(err);
+    }
+  });
+
+  router.post('/sync-catalog', requireAuth, async (req, res, next) => {
+    try {
+      const userId = req.user.id;
+      const result = await syncUserCatalog(db, userId, { pushSnapshot: true });
+      if (result.skipped) {
+        return res.status(400).json({
+          error: 'Connect a Telegram or Google Drive account first to sync with cloud.',
+        });
+      }
+      res.json({
+        ...result,
+        pool: await getPoolSummary(db, userId),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/auto-sync', requireAuth, async (req, res) => {
+    try {
+      const result = await autoSyncUserCatalogIfDue(db, req.user.id, {
+        minIntervalMs: 30000,
+        pushSnapshot: false,
+      });
+      res.json({
+        ...result,
+        pool: result.skipped ? null : await getPoolSummary(db, req.user.id),
+      });
+    } catch {
+      res.json({ ok: false, skipped: true, recoveredFolders: 0, recoveredFiles: 0, removedFiles: 0 });
     }
   });
 

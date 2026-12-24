@@ -1,10 +1,28 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import express from 'express';
 import { DB_PATH } from '../config.js';
 import { getOAuthSettings, saveOAuthSettings } from '../db.js';
-import { requireAdmin, requireAuth } from '../auth.js';
+import { isDesktopAvailable, requireAdmin, requireAuth } from '../auth.js';
 
-function serializeSettings(settings, isAdmin) {
+function getLanUrls(port = 4000) {
+  if (!isDesktopAvailable()) return [];
+  const urls = [];
+  const nets = os.networkInterfaces();
+  for (const entries of Object.values(nets)) {
+    for (const net of entries || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        urls.push(`http://${net.address}:${port}`);
+      }
+    }
+  }
+  return urls;
+}
+
+function serializeSettings(settings, isAdmin, req = null) {
+  const hostHeader = String(req?.headers?.host || '');
+  const portMatch = hostHeader.match(/:(\d+)$/);
+  const activePort = portMatch ? Number(portMatch[1]) : Number(process.env.PORT || 4000);
   return {
     clientId: isAdmin ? settings.clientId : '',
     hasClientSecret: Boolean(settings.clientSecret),
@@ -18,6 +36,7 @@ function serializeSettings(settings, isAdmin) {
     maxFileSizeBytes: settings.maxFileSizeBytes,
     isConfigured: Boolean(settings.clientId && settings.clientSecret),
     isAdmin,
+    lanUrls: getLanUrls(activePort),
   };
 }
 
@@ -27,7 +46,7 @@ export function createSettingsRouter(db, dbFilePath = DB_PATH) {
   router.get('/', requireAuth, async (req, res, next) => {
     try {
       const settings = await getOAuthSettings(db);
-      res.json(serializeSettings(settings, req.user.role === 'admin'));
+      res.json(serializeSettings(settings, req.user.role === 'admin', req));
     } catch (err) {
       next(err);
     }
@@ -57,7 +76,7 @@ export function createSettingsRouter(db, dbFilePath = DB_PATH) {
         maxFileSizeGb,
       });
       const updated = await getOAuthSettings(db);
-      res.json(serializeSettings(updated, true));
+      res.json(serializeSettings(updated, true, req));
     } catch (err) {
       next(err);
     }

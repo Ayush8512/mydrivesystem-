@@ -46,6 +46,42 @@ async function migrateAccountsProviderSqlite(rawDb) {
   rawDb.exec('PRAGMA foreign_keys = ON;');
 }
 
+async function migrateUploadJobsPausedSqlite(rawDb) {
+  const row = rawDb
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'upload_jobs'")
+    .get();
+  if (!row || row.sql.includes("'paused'")) return;
+
+  rawDb.exec('PRAGMA foreign_keys = OFF;');
+  rawDb.exec(`
+    BEGIN;
+    CREATE TABLE upload_jobs_new (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      folder_id TEXT,
+      relative_path TEXT,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size BIGINT NOT NULL,
+      sha256 TEXT,
+      local_temp_path TEXT,
+      target_provider TEXT NOT NULL DEFAULT 'auto',
+      status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'uploading', 'paused', 'done', 'failed', 'cancelled')),
+      progress INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      account_email TEXT,
+      file_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO upload_jobs_new SELECT * FROM upload_jobs;
+    DROP TABLE upload_jobs;
+    ALTER TABLE upload_jobs_new RENAME TO upload_jobs;
+    COMMIT;
+  `);
+  rawDb.exec('PRAGMA foreign_keys = ON;');
+}
+
 async function ensureColumnSqlite(rawDb, table, column, definition) {
   const cols = rawDb.prepare(`PRAGMA table_info(${table})`).all();
   if (!cols.some((c) => c.name === column)) {
@@ -194,7 +230,7 @@ const SCHEMA_SQL = `
     sha256 TEXT,
     local_temp_path TEXT,
     target_provider TEXT NOT NULL DEFAULT 'auto',
-    status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'uploading', 'done', 'failed', 'cancelled')),
+    status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'uploading', 'paused', 'done', 'failed', 'cancelled')),
     progress INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     account_email TEXT,
@@ -222,6 +258,11 @@ export async function createDb({ customPath = DB_PATH, databaseUrl = process.env
     });
     const db = wrapPostgres(pool);
     await db.exec(SCHEMA_SQL);
+    await db.exec(`
+      ALTER TABLE upload_jobs DROP CONSTRAINT IF EXISTS upload_jobs_status_check;
+      ALTER TABLE upload_jobs ADD CONSTRAINT upload_jobs_status_check
+        CHECK(status IN ('queued', 'uploading', 'paused', 'done', 'failed', 'cancelled'));
+    `).catch(() => {});
     await db.exec(INDEXES_SQL);
     return db;
   }
@@ -233,6 +274,7 @@ export async function createDb({ customPath = DB_PATH, databaseUrl = process.env
 
   await ensureColumnSqlite(rawDb, 'accounts', 'user_id', 'TEXT REFERENCES users(id) ON DELETE CASCADE');
   await migrateAccountsProviderSqlite(rawDb);
+  await migrateUploadJobsPausedSqlite(rawDb);
   await ensureColumnSqlite(rawDb, 'folders', 'user_id', 'TEXT REFERENCES users(id) ON DELETE CASCADE');
   await ensureColumnSqlite(rawDb, 'folders', 'telegram_channel_id', 'TEXT');
   await ensureColumnSqlite(rawDb, 'folders', 'starred', 'INTEGER NOT NULL DEFAULT 0');

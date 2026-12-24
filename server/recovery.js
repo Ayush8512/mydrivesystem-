@@ -5,9 +5,11 @@ import {
   syncGoogleQuota,
 } from './providers/googleDrive.js';
 import {
+  saveTelegramIndexSnapshot,
   scanTelegramPoolAccount,
   syncTelegramAccount,
 } from './providers/telegramDrive.js';
+import { saveGoogleIndexSnapshot } from './providers/googleDrive.js';
 
 /**
  * Scans a connected Telegram or Google Drive account for any existing
@@ -95,10 +97,32 @@ export async function recoverAccountCatalog(db, userId, acc) {
     }
   }
 
+  let removedFiles = 0;
+
   if (acc.provider === 'telegram') {
     const scan = await scanTelegramPoolAccount(db, acc);
     snapshot = scan.latestSnapshot;
     await applySnapshot(snapshot);
+
+    // Reconcile files permanently deleted on another device when channel scan is complete
+    if (scan.scanComplete && Array.isArray(scan.scannedChannelIds)) {
+      const liveRemoteIds = new Set((scan.discoveredFiles || []).map((df) => df.remoteFileId));
+      const scannedChannelSet = new Set(scan.scannedChannelIds);
+      const dbAccFiles = await db.all(
+        'SELECT id, remote_file_id FROM files WHERE user_id = ? AND account_id = ?',
+        [userId, acc.id]
+      );
+      for (const row of dbAccFiles) {
+        const rid = String(row.remote_file_id || '');
+        const sep = rid.lastIndexOf(':');
+        const chPeerId = sep > 0 ? rid.slice(0, sep) : String(acc.drive_folder_id || '');
+        if (scannedChannelSet.has(chPeerId) && !liveRemoteIds.has(rid)) {
+          await db.run('DELETE FROM files WHERE id = ? AND user_id = ?', [row.id, userId]);
+          knownRemoteIds.delete(rid);
+          removedFiles++;
+        }
+      }
+    }
 
     const channelToFolderId = new Map();
     const refreshedFolders = await db.all('SELECT * FROM folders WHERE user_id = ?', [userId]);
@@ -228,6 +252,139 @@ export async function recoverAccountCatalog(db, userId, acc) {
   return {
     recoveredFolders,
     recoveredFiles,
+    removedFiles,
     usedSnapshot: Boolean(snapshot),
   };
+}
+
+const syncLocks = new Map();
+const lastAutoSyncAt = new Map();
+
+export async function pushUserCloudSnapshot(db, userId) {
+  const targets = await db.all(
+    "SELECT * FROM accounts WHERE user_id = ? AND status = 'active' AND provider IN ('telegram', 'google')",
+    [userId]
+  );
+  if (targets.length === 0) {
+    return { savedTo: [], foldersCount: 0, filesCount: 0 };
+  }
+
+  const folders = await db.all('SELECT * FROM folders WHERE user_id = ?', [userId]);
+  const files = await db.all(
+    `SELECT f.*, a.provider AS account_provider, a.email AS account_email
+     FROM files f
+     JOIN accounts a ON a.id = f.account_id
+     WHERE f.user_id = ?`,
+    [userId]
+  );
+
+  const snapshot = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    folders: folders.map((fl) => ({
+      id: fl.id,
+      parent_id: fl.parent_id,
+      name: fl.name,
+      telegram_channel_id: fl.telegram_channel_id,
+      starred: fl.starred,
+      trashed_at: fl.trashed_at,
+      created_at: fl.created_at,
+      updated_at: fl.updated_at,
+    })),
+    files: files.map((f) => ({
+      id: f.id,
+      folder_id: f.folder_id,
+      name: f.name,
+      mime_type: f.mime_type,
+      size: f.size,
+      account_provider: f.account_provider,
+      account_email: f.account_email,
+      remote_file_id: f.remote_file_id,
+      checksum_sha256: f.checksum_sha256,
+      starred: f.starred,
+      trashed_at: f.trashed_at,
+      created_at: f.created_at,
+      updated_at: f.updated_at,
+    })),
+  };
+
+  const json = JSON.stringify(snapshot);
+  const savedTo = [];
+  for (const acc of targets) {
+    if (acc.provider === 'telegram') {
+      await saveTelegramIndexSnapshot(db, acc, json);
+      savedTo.push(acc.email);
+    } else if (acc.provider === 'google') {
+      await saveGoogleIndexSnapshot(db, acc, json);
+      savedTo.push(acc.email);
+    }
+  }
+
+  return {
+    savedTo,
+    foldersCount: folders.length,
+    filesCount: files.length,
+  };
+}
+
+export async function syncUserCatalog(db, userId, { pushSnapshot = true } = {}) {
+  const prev = syncLocks.get(userId);
+  if (prev) return prev;
+
+  const task = (async () => {
+    const accounts = await db.all(
+      "SELECT * FROM accounts WHERE user_id = ? AND status = 'active' AND provider IN ('telegram', 'google')",
+      [userId]
+    );
+    if (accounts.length === 0) {
+      return {
+        ok: true,
+        skipped: true,
+        recoveredFolders: 0,
+        recoveredFiles: 0,
+        removedFiles: 0,
+        savedTo: [],
+        foldersCount: 0,
+        filesCount: 0,
+      };
+    }
+
+    let recoveredFolders = 0;
+    let recoveredFiles = 0;
+    let removedFiles = 0;
+    for (const acc of accounts) {
+      const rec = await recoverAccountCatalog(db, userId, acc);
+      recoveredFolders += Number(rec.recoveredFolders || 0);
+      recoveredFiles += Number(rec.recoveredFiles || 0);
+      removedFiles += Number(rec.removedFiles || 0);
+    }
+
+    let pushed = { savedTo: [], foldersCount: 0, filesCount: 0 };
+    if (pushSnapshot) {
+      pushed = await pushUserCloudSnapshot(db, userId);
+    }
+    lastAutoSyncAt.set(userId, Date.now());
+
+    return {
+      ok: true,
+      skipped: false,
+      recoveredFolders,
+      recoveredFiles,
+      removedFiles,
+      ...pushed,
+    };
+  })().finally(() => {
+    syncLocks.delete(userId);
+  });
+
+  syncLocks.set(userId, task);
+  return task;
+}
+
+export async function autoSyncUserCatalogIfDue(db, userId, { minIntervalMs = 45000, pushSnapshot = false } = {}) {
+  const last = lastAutoSyncAt.get(userId) || 0;
+  if (Date.now() - last < minIntervalMs) {
+    return { ok: true, skipped: true, recoveredFolders: 0, recoveredFiles: 0, removedFiles: 0 };
+  }
+  return syncUserCatalog(db, userId, { pushSnapshot });
 }

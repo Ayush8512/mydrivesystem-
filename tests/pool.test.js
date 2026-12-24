@@ -548,4 +548,131 @@ test('Desktop auto-login signs directly into the primary workspace admin', async
   const body = await autoRes.json();
   assert.equal(body.user.email, 'admin@example.com');
   assert.equal(body.user.role, 'admin');
+  assert.ok(body.token);
+
+  const bearerOverview = await fetch(`${baseUrl}/api/overview`, {
+    headers: { Authorization: `Bearer ${body.token}` },
+  });
+  assert.equal(bearerOverview.status, 200);
+
+  const queryOverview = await fetch(
+    `${baseUrl}/api/overview?token=${encodeURIComponent(body.token)}`,
+  );
+  assert.equal(queryOverview.status, 200);
+});
+
+test('6-digit pairing code authenticates mobile clients and is single-use', async () => {
+  const pairRes = await fetch(`${baseUrl}/api/auth/pair-code`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(pairRes.status, 200);
+  const { code } = await pairRes.json();
+  assert.match(code, /^\d{6}$/);
+
+  const loginRes = await fetch(`${baseUrl}/api/auth/pair-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  assert.equal(loginRes.status, 200);
+  const loginBody = await loginRes.json();
+  assert.equal(loginBody.user.email, 'admin@example.com');
+  assert.ok(loginBody.token);
+
+  const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${loginBody.token}` },
+  });
+  assert.equal(meRes.status, 200);
+
+  const reuseRes = await fetch(`${baseUrl}/api/auth/pair-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  assert.equal(reuseRes.status, 401);
+});
+
+test('Upload queue supports pausing and resuming jobs while preserving staged files', async () => {
+  const form = new FormData();
+  form.append('file', new Blob(['pause-resume-payload'], { type: 'text/plain' }), 'paused-doc.txt');
+
+  // Pause queue before enqueuing so job stays staged as paused
+  const pauseAllRes = await fetch(`${baseUrl}/api/drive/queue/pause-all`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(pauseAllRes.status, 200);
+
+  const enqueueRes = await fetch(`${baseUrl}/api/drive/upload?async=true`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+    body: form,
+  });
+  assert.equal(enqueueRes.status, 202);
+  const enqueueBody = await enqueueRes.json();
+  const jobId = enqueueBody.job.id;
+  assert.equal(enqueueBody.job.status, 'paused');
+
+  // Confirm DB job remains paused and staged file exists
+  const dbJobBefore = await db.get('SELECT * FROM upload_jobs WHERE id = ?', [jobId]);
+  assert.equal(dbJobBefore.status, 'paused');
+  assert.ok(fs.existsSync(dbJobBefore.local_temp_path));
+
+  // Verify queue snapshot reports pausedCount & isPaused
+  const snapPaused = await (
+    await fetch(`${baseUrl}/api/drive/queue`, { headers: authHeaders(adminCookie) })
+  ).json();
+  assert.ok(snapPaused.summary.pausedCount >= 1);
+  assert.equal(snapPaused.summary.isPaused, true);
+
+  // Resume single job and verify it completes cleanly
+  const resumeRes = await fetch(`${baseUrl}/api/drive/queue/${jobId}/resume`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(resumeRes.status, 200);
+
+  let finalJob = null;
+  for (let i = 0; i < 30; i++) {
+    finalJob = await db.get('SELECT * FROM upload_jobs WHERE id = ?', [jobId]);
+    if (finalJob?.status === 'done') break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(finalJob?.status, 'done');
+
+  // Verify per-job pause endpoint rejects missing job cleanly & resume-all returns ok
+  const resumeAllRes = await fetch(`${baseUrl}/api/drive/queue/resume-all`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(resumeAllRes.status, 200);
+
+  // Clean up created file & queue
+  await fetch(`${baseUrl}/api/drive/files/${finalJob.file_id}?permanent=true`, {
+    method: 'DELETE',
+    headers: authHeaders(adminCookie),
+  });
+  await fetch(`${baseUrl}/api/drive/queue`, {
+    method: 'DELETE',
+    headers: authHeaders(adminCookie),
+  });
+});
+
+test('Cloud catalog sync validates active cloud accounts', async () => {
+  const syncRes = await fetch(`${baseUrl}/api/accounts/sync-catalog`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(syncRes.status, 400);
+  const body = await syncRes.json();
+  assert.match(body.error, /Connect a Telegram or Google Drive account/);
+
+  const autoSyncRes = await fetch(`${baseUrl}/api/accounts/auto-sync`, {
+    method: 'POST',
+    headers: authHeaders(adminCookie),
+  });
+  assert.equal(autoSyncRes.status, 200);
+  const autoBody = await autoSyncRes.json();
+  assert.equal(autoBody.skipped, true);
 });

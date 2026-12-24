@@ -84,11 +84,29 @@ export function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
+export function isLoopbackRequest(req) {
+  const ip = String(req.socket?.remoteAddress || req.ip || '').trim();
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === '';
+}
+
+export function extractAuthToken(req) {
+  const authHeader = String(req.headers?.authorization || '');
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
+  const queryToken = req.query?.token;
+  if (typeof queryToken === 'string' && queryToken.trim()) {
+    return queryToken.trim();
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[COOKIE_NAME] || null;
+}
+
 export function createAuthMiddleware(db) {
   return async (req, _res, next) => {
     try {
-      const cookies = parseCookies(req.headers.cookie);
-      const token = cookies[COOKIE_NAME];
+      const token = extractAuthToken(req);
       const session = verifySession(token);
       if (session) {
         const user = await db.get(

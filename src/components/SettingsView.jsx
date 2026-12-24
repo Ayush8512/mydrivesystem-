@@ -9,7 +9,9 @@ import {
   Save,
   Send,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
+import { api } from '../api/client.js';
 
 export function SettingsView({ settings, dbDialect, onSave, onAddSimNode }) {
   const isAdmin = settings?.isAdmin !== false;
@@ -25,6 +27,8 @@ export function SettingsView({ settings, dbDialect, onSave, onAddSimNode }) {
   const [maxFileSizeGb, setMaxFileSizeGb] = useState(settings?.maxFileSizeGb || 5);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [pairInfo, setPairInfo] = useState(null);
+  const [pairBusy, setPairBusy] = useState(false);
 
   useEffect(() => {
     if (settings) {
@@ -255,6 +259,70 @@ export function SettingsView({ settings, dbDialect, onSave, onAddSimNode }) {
           </div>
         </div>
       </form>
+
+      <div className="settings-card">
+        <div className="settings-header">
+          <Smartphone size={22} className="text-blue" />
+          <div style={{ flex: 1 }}>
+            <h2>Flutter Mobile App (Android &amp; iOS Companion)</h2>
+            <p className="muted-sm">
+              Connect your phone app to this PC over Wi-Fi (or your Render/cloud URL) using a
+              1-time 6-digit pairing code.
+            </p>
+          </div>
+        </div>
+        {settings?.lanUrls?.length > 0 && (
+          <div className="form-group">
+            <label className="field-label">Your PC Wi-Fi Server URL (enter in Phone App)</label>
+            <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+              {settings.lanUrls.map((url) => (
+                <button
+                  key={url}
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => navigator.clipboard.writeText(url)}
+                  title="Copy Wi-Fi URL"
+                >
+                  <Copy size={13} />
+                  {url}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={pairBusy}
+            onClick={async () => {
+              setPairBusy(true);
+              try {
+                setPairInfo(await api.createPairCode());
+              } finally {
+                setPairBusy(false);
+              }
+            }}
+          >
+            <Smartphone size={16} />
+            {pairBusy ? 'Generating...' : 'Generate 6-Digit Phone Pairing Code'}
+          </button>
+          {pairInfo?.code && (
+            <span
+              className="node-pill"
+              style={{ fontSize: '1.1rem', fontWeight: 700, letterSpacing: '0.18em', padding: '6px 14px' }}
+            >
+              {pairInfo.code}
+            </span>
+          )}
+        </div>
+        {pairInfo?.code && (
+          <p className="muted-xs">
+            Enter <strong>{pairInfo.code}</strong> in the UniDrive Flutter app (valid for 5
+            minutes).
+          </p>
+        )}
+      </div>
 
       <div className="settings-card">
         <h3>Telegram Setup (1 Minute — Easiest!)</h3>

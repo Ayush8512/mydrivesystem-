@@ -10,6 +10,8 @@ import {
   HardDrive,
   Laptop,
   LogOut,
+  Pause,
+  Play,
   Plus,
   RotateCcw,
   Server,
@@ -188,10 +190,28 @@ export function App() {
         setQueueJobs(jobs);
       })
       .catch(() => {});
-  }, [authState.user, refreshOverview, refreshSettings, refreshSyncStatus, notify]);
+
+    const runQuietAutoSync = () => {
+      api.autoSyncCatalog()
+        .then((res) => {
+          if (
+            res &&
+            !res.skipped &&
+            (res.recoveredFiles > 0 || res.recoveredFolders > 0 || res.removedFiles > 0)
+          ) {
+            if (res.pool) setPool(res.pool);
+            refreshItems();
+          }
+        })
+        .catch(() => {});
+    };
+    runQuietAutoSync();
+    const autoSyncTimer = setInterval(runQuietAutoSync, 90000);
+    return () => clearInterval(autoSyncTimer);
+  }, [authState.user, refreshOverview, refreshSettings, refreshSyncStatus, refreshItems, notify]);
 
   const hasActiveQueueJobs =
-    (queueSummary && queueSummary.remainingCount > 0) ||
+    (queueSummary && (queueSummary.uploadingCount > 0 || queueSummary.queuedCount > 0)) ||
     queueJobs.some((j) => j.status === 'queued' || j.status === 'uploading');
 
   useEffect(() => {
@@ -906,6 +926,20 @@ export function App() {
                   notify(err.message, 'error');
                 }
               }}
+              onSyncCatalog={async () => {
+                try {
+                  notify('Syncing cloud & mobile catalog...', 'info');
+                  const res = await api.syncCatalog();
+                  setPool(res.pool);
+                  await refreshItems();
+                  notify(
+                    `Synced! +${res.recoveredFolders} folder(s) & +${res.recoveredFiles} file(s) imported, catalog saved to ${res.savedTo.join(', ')}`,
+                    'success'
+                  );
+                } catch (err) {
+                  notify(err.message, 'error');
+                }
+              }}
               onRecoverAccount={async (acc) => {
                 try {
                   notify(`Scanning ${acc.email} for existing UniDrive files...`, 'info');
@@ -950,9 +984,11 @@ export function App() {
           totalCount: queueJobs.length,
           doneCount: queueJobs.filter((j) => j.status === 'done').length,
           uploadingCount: queueJobs.filter((j) => j.status === 'uploading').length,
+          pausedCount: queueJobs.filter((j) => j.status === 'paused').length,
           queuedCount: queueJobs.filter((j) => j.status === 'queued').length,
           failedCount: queueJobs.filter((j) => j.status === 'failed').length,
-          remainingCount: queueJobs.filter((j) => j.status === 'uploading' || j.status === 'queued').length,
+          remainingCount: queueJobs.filter((j) => j.status === 'uploading' || j.status === 'queued' || j.status === 'paused').length,
+          isPaused: queueJobs.some((j) => j.status === 'paused') && !queueJobs.some((j) => j.status === 'uploading' || j.status === 'queued'),
           totalBytes: queueJobs.reduce((a, j) => a + Number(j.size || 0), 0),
           uploadedBytes: queueJobs.reduce((a, j) => a + (j.status === 'done' ? Number(j.size || 0) : Number(j.uploadedBytes || 0)), 0),
           remainingBytes: 0,
@@ -963,15 +999,19 @@ export function App() {
         };
         const totalFiles = s.totalCount + uploads.filter((u) => u.status === 'uploading').length;
         const doneFiles = s.doneCount;
+        const activeUploadFiles = s.uploadingCount + s.queuedCount + uploads.filter((u) => u.status === 'uploading').length;
+        const pausedFiles = Number(s.pausedCount || 0);
         const leftFiles = s.remainingCount + uploads.filter((u) => u.status === 'uploading').length;
         return (
           <div className="upload-tray">
             <div className="upload-tray-head">
               <div>
                 <div>
-                  {leftFiles > 0
+                  {activeUploadFiles > 0
                     ? `Uploading (${doneFiles}/${totalFiles} done · ${leftFiles} left)`
-                    : `Uploads (${doneFiles}/${totalFiles} done)`}
+                    : pausedFiles > 0
+                      ? `Paused (${doneFiles}/${totalFiles} done · ${pausedFiles} paused)`
+                      : `Uploads (${doneFiles}/${totalFiles} done)`}
                 </div>
                 {s.totalBytes > 0 && (
                   <div className="muted-xs" style={{ fontWeight: 400, marginTop: 2 }}>
@@ -983,6 +1023,28 @@ export function App() {
                 )}
               </div>
               <div className="row-gap">
+                {(s.uploadingCount > 0 || s.queuedCount > 0) && (
+                  <button
+                    className="icon-btn"
+                    title="Pause uploads"
+                    onClick={() =>
+                      api.pauseAllUploads().then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
+                    }
+                  >
+                    <Pause size={14} />
+                  </button>
+                )}
+                {pausedFiles > 0 && (
+                  <button
+                    className="icon-btn"
+                    title="Start / Resume paused uploads"
+                    onClick={() =>
+                      api.resumeAllUploads().then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
+                    }
+                  >
+                    <Play size={14} />
+                  </button>
+                )}
                 {s.failedCount > 0 && (
                   <button
                     className="icon-btn"
@@ -1091,10 +1153,36 @@ export function App() {
                                 ? 'Failed'
                                 : job.status === 'cancelled'
                                   ? 'Cancelled'
-                                  : job.status === 'queued'
-                                    ? `Queued (${formatBytes(job.size)})`
-                                    : `${pct}%`}
+                                  : job.status === 'paused'
+                                    ? `Paused (${formatBytes(job.size)})`
+                                    : job.status === 'queued'
+                                      ? `Queued (${formatBytes(job.size)})`
+                                      : `${pct}%`}
                           </span>
+                          {job.status === 'paused' && (
+                            <button
+                              className="icon-btn"
+                              style={{ width: 22, height: 22 }}
+                              title="Start / Resume upload"
+                              onClick={() =>
+                                api.resumeUploadJob(job.id).then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
+                              }
+                            >
+                              <Play size={13} />
+                            </button>
+                          )}
+                          {(job.status === 'queued' || job.status === 'uploading') && (
+                            <button
+                              className="icon-btn"
+                              style={{ width: 22, height: 22 }}
+                              title="Pause upload"
+                              onClick={() =>
+                                api.pauseUploadJob(job.id).then(() => refreshUploadQueue()).catch((e) => notify(e.message, 'error'))
+                              }
+                            >
+                              <Pause size={13} />
+                            </button>
+                          )}
                           {job.status === 'failed' && (
                             <button
                               className="icon-btn"
@@ -1107,7 +1195,7 @@ export function App() {
                               <RotateCcw size={13} />
                             </button>
                           )}
-                          {(job.status === 'queued' || job.status === 'uploading') && (
+                          {(job.status === 'queued' || job.status === 'uploading' || job.status === 'paused') && (
                             <button
                               className="icon-btn"
                               style={{ width: 22, height: 22 }}
@@ -1136,11 +1224,13 @@ export function App() {
                             } · ${formatBytes(job.uploadedBytes)} / ${formatBytes(job.size)}${
                               job.speedBps > 0 ? ` · ${formatSpeed(job.speedBps)}` : ''
                             }${job.etaSec > 0 ? ` · ${formatDuration(job.etaSec)} left` : ''}`
-                          : job.account_email
-                            ? `Saved to ${job.account_email}`
-                            : job.status === 'queued'
-                              ? 'Waiting in queue (auto-paced for Telegram limits)'
-                              : ''}
+                          : job.status === 'paused'
+                            ? 'Paused — click Start to resume'
+                            : job.account_email
+                              ? `Saved to ${job.account_email}`
+                              : job.status === 'queued'
+                                ? 'Waiting in queue (auto-paced for Telegram limits)'
+                                : ''}
                       </div>
                       {job.error && <div className="err-xs">{job.error}</div>}
                     </div>

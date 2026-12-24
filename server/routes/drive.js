@@ -259,6 +259,48 @@ export function createDriveRouter(db, uploadQueue = null) {
     }
   });
 
+  router.post('/queue/pause-all', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const paused = await uploadQueue.pauseAll(req.user.id);
+      res.json({ paused });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/queue/resume-all', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const resumed = await uploadQueue.resumeAll(req.user.id);
+      res.json({ resumed });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/queue/:id/pause', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const job = await uploadQueue.pauseJob(req.user.id, req.params.id);
+      if (!job) return res.status(404).json({ error: 'Upload job not found' });
+      res.json({ job });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/queue/:id/resume', async (req, res, next) => {
+    try {
+      if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });
+      const job = await uploadQueue.resumeJob(req.user.id, req.params.id);
+      if (!job) return res.status(404).json({ error: 'Upload job not found' });
+      res.json({ job });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/queue/:id/retry', async (req, res, next) => {
     try {
       if (!uploadQueue) return res.status(404).json({ error: 'Queue unavailable' });

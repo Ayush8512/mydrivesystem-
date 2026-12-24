@@ -8,6 +8,7 @@ import { createAuthMiddleware, isDesktopAvailable, requireAuth } from './auth.js
 import { getPoolSummary } from './allocator.js';
 import { DesktopSyncEngine } from './syncEngine.js';
 import { UploadQueueManager } from './uploadQueue.js';
+import { autoSyncUserCatalogIfDue, pushUserCloudSnapshot } from './recovery.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createSettingsRouter } from './routes/settings.js';
 import { createAccountsRouter } from './routes/accounts.js';
@@ -33,17 +34,40 @@ export async function createApp(dbArg, dbFilePath = DB_PATH) {
 
   const app = express();
   const syncEngine = new DesktopSyncEngine(db);
-  const uploadQueue = new UploadQueueManager(db);
+  const uploadQueue = new UploadQueueManager(db, {
+    onBatchIdle: (userId) => pushUserCloudSnapshot(db, userId).catch(() => {}),
+  });
   if (isDesktopAvailable()) {
     await syncEngine.start();
   }
   await uploadQueue.start();
 
+  const cloudAutoSyncInterval = setInterval(async () => {
+    try {
+      const users = await db.all(
+        "SELECT DISTINCT user_id FROM accounts WHERE status = 'active' AND provider IN ('telegram', 'google') AND user_id IS NOT NULL"
+      );
+      for (const row of users) {
+        await autoSyncUserCatalogIfDue(db, row.user_id, { minIntervalMs: 110000, pushSnapshot: false }).catch(
+          () => {}
+        );
+      }
+    } catch {
+      // ignore background auto-sync errors
+    }
+  }, 120000);
+  if (typeof cloudAutoSyncInterval.unref === 'function') cloudAutoSyncInterval.unref();
+
   app.locals.db = db;
   app.locals.syncEngine = syncEngine;
   app.locals.uploadQueue = uploadQueue;
 
-  app.use(cors());
+  app.use(
+    cors({
+      origin: true,
+      credentials: true,
+    })
+  );
   app.use(express.json({ limit: '2mb' }));
   app.use(createAuthMiddleware(db));
 

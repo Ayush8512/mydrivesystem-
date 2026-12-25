@@ -6,6 +6,45 @@ function formatSize(bytes) {
   return mb > 0 ? `${mb.toFixed(1)} MB` : '';
 }
 
+function setupInteractions() {
+  const toggleBtn = document.getElementById('menu-toggle');
+  const navLinks = document.getElementById('nav-links');
+  if (toggleBtn && navLinks) {
+    toggleBtn.addEventListener('click', () => {
+      const open = navLinks.classList.toggle('open');
+      toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    navLinks.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => {
+        navLinks.classList.remove('open');
+        toggleBtn.setAttribute('aria-expanded', 'false');
+      });
+    });
+  }
+
+  const items = document.querySelectorAll('.acc-item');
+  items.forEach((item) => {
+    const trigger = item.querySelector('.acc-trigger');
+    const icon = item.querySelector('.acc-icon');
+    if (!trigger) return;
+    trigger.addEventListener('click', () => {
+      const willOpen = !item.classList.contains('is-open');
+      items.forEach((other) => {
+        other.classList.remove('is-open');
+        const btn = other.querySelector('.acc-trigger');
+        const ic = other.querySelector('.acc-icon');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+        if (ic) ic.textContent = '+';
+      });
+      if (willOpen) {
+        item.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        if (icon) icon.textContent = '−';
+      }
+    });
+  });
+}
+
 async function hydrateLatestRelease() {
   const statusEl = document.getElementById('release-status');
   const tagEl = document.getElementById('latest-tag');
@@ -65,7 +104,7 @@ async function hydrateLatestRelease() {
     if (statusEl) {
       statusEl.textContent = apkAsset
         ? `Live downloads linked directly from GitHub Release ${latest.tag_name}.`
-        : `Desktop installer linked from GitHub Release ${latest.tag_name}. Upload OmniDrive-Mobile.apk to the GitHub Release to enable direct APK download here.`;
+        : `Desktop installer linked from GitHub Release ${latest.tag_name}. Local APK & Setup v1.6.1 are also available in repo release builds.`;
     }
   } catch {
     if (statusEl) {
@@ -74,4 +113,5 @@ async function hydrateLatestRelease() {
   }
 }
 
+setupInteractions();
 hydrateLatestRelease();

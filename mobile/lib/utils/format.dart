@@ -43,9 +43,41 @@ String formatDate(String? iso) {
 
 String previewKind(String mimeType, String name) {
   final lower = name.toLowerCase();
-  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('image/') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.webp') ||
+      lower.endsWith('.gif') ||
+      lower.endsWith('.heic')) {
+    return 'image';
+  }
   if (mimeType == 'application/pdf' || lower.endsWith('.pdf')) return 'pdf';
-  if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType.startsWith('video/') ||
+      lower.endsWith('.mp4') ||
+      lower.endsWith('.mkv') ||
+      lower.endsWith('.mov') ||
+      lower.endsWith('.webm')) {
+    return 'video';
+  }
   if (mimeType.startsWith('audio/')) return 'audio';
   return 'file';
+}
+
+String formatPhotoSectionDate(String? iso, {DateTime? now}) {
+  if (iso == null || iso.isEmpty) return 'Earlier';
+  final dt = DateTime.tryParse(iso)?.toLocal();
+  if (dt == null) return 'Earlier';
+  final ref = (now ?? DateTime.now()).toLocal();
+  final today = DateTime(ref.year, ref.month, ref.day);
+  final day = DateTime(dt.year, dt.month, dt.day);
+  final diffDays = today.difference(day).inDays;
+  if (diffDays == 0) return 'Today';
+  if (diffDays == 1) return 'Yesterday';
+  if (diffDays > 1 && diffDays < 7) return 'This Week';
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  return dt.year == ref.year ? months[dt.month - 1] : '${months[dt.month - 1]} ${dt.year}';
 }

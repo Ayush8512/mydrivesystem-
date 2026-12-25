@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mtflute/mtflute.dart' as tg;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:unidrive_mobile/models/models.dart';
 import 'package:unidrive_mobile/screens/connect_screen.dart';
+import 'package:unidrive_mobile/screens/home_shell.dart';
 import 'package:unidrive_mobile/services/api_client.dart';
 import 'package:unidrive_mobile/services/standalone_telegram.dart';
 import 'package:unidrive_mobile/utils/format.dart';
@@ -101,5 +103,58 @@ void main() {
     final wp = decodedWp as tg.WallPaperNoFile;
     expect(wp.id, 777);
     expect(wp.settings, isA<tg.WallPaperSettingsObj>());
+  });
+
+  test('formatPhotoSectionDate groups dates like Google Photos timeline', () {
+    final ref = DateTime(2026, 12, 25, 14, 0);
+    expect(formatPhotoSectionDate(DateTime(2026, 12, 25, 9, 0).toIso8601String(), now: ref), 'Today');
+    expect(formatPhotoSectionDate(DateTime(2026, 12, 24, 20, 0).toIso8601String(), now: ref), 'Yesterday');
+    expect(formatPhotoSectionDate(DateTime(2026, 12, 21, 12, 0).toIso8601String(), now: ref), 'This Week');
+    expect(formatPhotoSectionDate(DateTime(2026, 11, 10, 12, 0).toIso8601String(), now: ref), 'November');
+    expect(formatPhotoSectionDate(DateTime(2025, 8, 5, 12, 0).toIso8601String(), now: ref), 'August 2025');
+    expect(previewKind('application/octet-stream', 'IMG_102.HEIC'), 'image');
+    expect(previewKind('application/octet-stream', 'clip.MOV'), 'video');
+  });
+
+  testWidgets('HomeShell renders Photos timeline and handles Back navigation between tabs', (tester) async {
+    SharedPreferences.setMockInitialValues({'unidrive_app_mode': 'standalone'});
+    final api = UniDriveApi();
+    await api.setMode(AppMode.standalone);
+    final user = AuthUser(id: 'u1', email: '@Ayush8512 (Standalone)', name: 'Ayush', role: 'admin');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeShell(
+          api: api,
+          user: user,
+          onSwitchServer: () {},
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(find.text('Photos'), findsWidgets);
+    expect(find.text('Pool'), findsOneWidget);
+    expect(find.text('Drives'), findsOneWidget);
+    expect(find.text('Trash'), findsOneWidget);
+    expect(find.text('Setup'), findsOneWidget);
+
+    // Switch to Pool tab, then trigger Android back: should return to Photos instead of exiting.
+    await tester.tap(find.text('Pool'));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('My Pool'), findsWidgets);
+
+    final dynamic widgetsBinding = tester.binding;
+    await widgetsBinding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('All Media'), findsOneWidget);
+
+    // Pressing back on root Photos shows double-tap exit prompt instead of exiting immediately.
+    await widgetsBinding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('Press back again to exit OmniDrive'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

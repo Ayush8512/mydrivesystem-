@@ -243,7 +243,7 @@ class UniDriveApi {
 
   Future<List<DriveFolder>> getFolderTree() async {
     if (isStandalone) {
-      return standalone.getItems(view: 'pool').folders;
+      return standalone.getAllFolders();
     }
     final data = await _requestJson('GET', '/api/drive/folders/tree');
     return (data['folders'] as List<dynamic>? ?? [])
@@ -305,6 +305,8 @@ class UniDriveApi {
         id,
         name: updates['name']?.toString(),
         starred: updates['starred'] is bool ? updates['starred'] as bool : null,
+        hasFolderUpdate: updates.containsKey('folderId'),
+        folderId: updates['folderId']?.toString(),
       );
       return;
     }
@@ -497,9 +499,9 @@ class UniDriveApi {
     return _requestJson('POST', '/api/accounts/backup-cloud');
   }
 
-  Future<Map<String, dynamic>> syncCatalog({bool pushSnapshot = true}) async {
+  Future<Map<String, dynamic>> syncCatalog({bool pushSnapshot = true, bool quick = false}) async {
     if (isStandalone) {
-      return standalone.syncCatalog(pushSnapshot: pushSnapshot);
+      return standalone.syncCatalog(pushSnapshot: pushSnapshot, quick: quick);
     }
     return _requestJson('POST', '/api/accounts/sync-catalog');
   }
@@ -511,6 +513,12 @@ class UniDriveApi {
     }
     await _requestJson('DELETE', '/api/accounts/$id${force ? '?force=true' : ''}');
   }
+
+  Uint8List? cachedThumbnailSync(String fileId) =>
+      isStandalone ? standalone.cachedThumbnailSync(fileId) : null;
+
+  Uint8List? cachedPreviewSync(String fileId) =>
+      isStandalone ? standalone.cachedPreviewSync(fileId) : null;
 
   Future<Uint8List?> fetchThumbnailBytes(DriveFile file) async {
     if (isStandalone) return standalone.fetchThumbnailBytes(file);

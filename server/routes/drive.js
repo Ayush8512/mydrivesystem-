@@ -378,6 +378,18 @@ export function createDriveRouter(db, uploadQueue = null) {
         return res.json({ currentFolder: null, breadcrumbs: [], folders: [], files });
       }
 
+      if (view === 'photos') {
+        let query = `${fileBaseQuery} WHERE f.user_id = ? AND f.trashed_at IS NULL AND (f.mime_type LIKE 'image/%' OR f.mime_type LIKE 'video/%')`;
+        const params = [userId];
+        if (search) {
+          query += ' AND lower(f.name) LIKE ?';
+          params.push(`%${search.toLowerCase()}%`);
+        }
+        query += ' ORDER BY COALESCE(f.updated_at, f.created_at) DESC LIMIT 1000';
+        const files = await db.all(query, params);
+        return res.json({ currentFolder: null, breadcrumbs: [], folders: [], files });
+      }
+
       let currentFolder = null;
       if (folderId) {
         currentFolder = await db.get(

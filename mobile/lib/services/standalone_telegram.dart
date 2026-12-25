@@ -81,11 +81,54 @@ class StandaloneTelegramPool {
   final List<Map<String, dynamic>> _jobs = [];
 
   final Map<String, tg.Channel> _channelCache = {};
+  final Map<String, Uint8List> _memThumbs = {};
+  final Map<String, Uint8List> _memPreviews = {};
+  final Map<String, Future<Uint8List?>> _thumbInFlight = {};
+  final Map<String, Future<Uint8List?>> _previewInFlight = {};
+  String? _cachedThumbDirPath;
+  int _activeThumbDownloads = 0;
+  final List<Completer<void>> _thumbWaiters = [];
   bool _queuePaused = false;
   bool _pumping = false;
   final Set<String> _pausedIds = {};
   final Set<String> _cancelledIds = {};
   int _rateLimitUntilMs = 0;
+
+  Uint8List? cachedThumbnailSync(String fileId) => _memThumbs[fileId];
+  Uint8List? cachedPreviewSync(String fileId) => _memPreviews[fileId] ?? _memThumbs[fileId];
+
+  void _putMemThumb(String fileId, Uint8List bytes) {
+    _memThumbs.remove(fileId);
+    _memThumbs[fileId] = bytes;
+    while (_memThumbs.length > 240) {
+      _memThumbs.remove(_memThumbs.keys.first);
+    }
+  }
+
+  void _putMemPreview(String fileId, Uint8List bytes) {
+    _memPreviews.remove(fileId);
+    _memPreviews[fileId] = bytes;
+    while (_memPreviews.length > 32) {
+      _memPreviews.remove(_memPreviews.keys.first);
+    }
+  }
+
+  Future<T> _withThumbGate<T>(Future<T> Function() fn) async {
+    while (_activeThumbDownloads >= 4) {
+      final c = Completer<void>();
+      _thumbWaiters.add(c);
+      await c.future;
+    }
+    _activeThumbDownloads++;
+    try {
+      return await fn();
+    } finally {
+      _activeThumbDownloads--;
+      if (_thumbWaiters.isNotEmpty) {
+        _thumbWaiters.removeAt(0).complete();
+      }
+    }
+  }
 
   bool get isConfigured => _apiId.isNotEmpty && _apiHash.isNotEmpty;
   bool get isAuthorized => _authorized && isConfigured;
@@ -137,9 +180,13 @@ class StandaloneTelegramPool {
   }
 
   Future<Directory> _thumbDir() async {
+    if (_cachedThumbDirPath != null) {
+      return Directory(_cachedThumbDirPath!);
+    }
     final dir = await _baseDir();
     final t = Directory('${dir.path}${Platform.pathSeparator}thumbs');
     if (!t.existsSync()) t.createSync(recursive: true);
+    _cachedThumbDirPath = t.path;
     return t;
   }
 
@@ -238,7 +285,7 @@ class StandaloneTelegramPool {
       sessionFile: sf.path,
       deviceModel: 'OmniDrive Mobile',
       systemVersion: Platform.operatingSystemVersion,
-      appVersion: '1.6.1',
+      appVersion: '1.6.2',
     );
     await c.connect();
     _client = c;
@@ -286,7 +333,7 @@ class StandaloneTelegramPool {
       sessionFile: sf.path,
       deviceModel: 'OmniDrive Mobile',
       systemVersion: Platform.operatingSystemVersion,
-      appVersion: '1.6.1',
+      appVersion: '1.6.2',
     );
     await client.connect();
     final sent = await client.sendCode(cleanPhone);
@@ -379,165 +426,177 @@ class StandaloneTelegramPool {
     }
   }
 
-  Future<Map<String, tg.Channel>> _loadUniDriveChannels(tg.MtpClient client) async {
+  Future<Map<String, tg.Channel>> _loadUniDriveChannels(
+    tg.MtpClient client, {
+    bool quick = false,
+  }) async {
     _channelCache.clear();
     final found = <String, tg.Channel>{};
     Object? primaryErr;
     var anyDiscoverySucceeded = false;
 
-    // 1. Server-side search for "UniDrive" channels (avoids decoding unrelated chat messages).
-    try {
-      final searchRes = await client.invoke(
-        tg.ContactsSearchRequest(
-          broadcasts: true,
-          bots: false,
-          q: 'UniDrive',
-          limit: 100,
-        ),
-      );
-      anyDiscoverySucceeded = true;
-      if (searchRes is tg.ContactsFoundObj) {
-        for (final chat in searchRes.chats) {
-          _registerCandidateChat(chat, found);
-        }
-      }
-    } catch (e) {
-      primaryErr ??= e;
-    }
-
-    // 2. Inspect Telegram chat folders ("UniDrive") for pinned/included channel peers.
-    try {
-      final filtersRes = await client.invoke(tg.MessagesGetDialogFiltersRequest());
-      anyDiscoverySucceeded = true;
-      if (filtersRes is tg.MessagesDialogFiltersObj) {
-        final inputChannels = <tg.InputChannel>[];
-        final seenChannelIds = <int>{};
-        for (final f in filtersRes.filters) {
-          final peers = switch (f) {
-            tg.DialogFilterObj(:final includePeers, :final pinnedPeers) => [
-              ...includePeers,
-              ...pinnedPeers,
-            ],
-            tg.DialogFilterChatlist(:final includePeers, :final pinnedPeers) => [
-              ...includePeers,
-              ...pinnedPeers,
-            ],
-            _ => const <tg.InputPeer>[],
-          };
-          for (final p in peers) {
-            if (p is tg.InputPeerChannel && seenChannelIds.add(p.channelId)) {
-              inputChannels.add(
-                tg.InputChannelObj(channelId: p.channelId, accessHash: p.accessHash),
-              );
+    // 1 & 2. Run server-side channel search and DialogFilters discovery in parallel.
+    await Future.wait([
+      () async {
+        try {
+          final searchRes = await client.invoke(
+            tg.ContactsSearchRequest(
+              broadcasts: true,
+              bots: false,
+              q: 'UniDrive',
+              limit: 100,
+            ),
+          );
+          anyDiscoverySucceeded = true;
+          if (searchRes is tg.ContactsFoundObj) {
+            for (final chat in searchRes.chats) {
+              _registerCandidateChat(chat, found);
             }
           }
+        } catch (e) {
+          primaryErr ??= e;
         }
-        if (inputChannels.isNotEmpty) {
-          final chRes = await client.invoke(tg.ChannelsGetChannelsRequest(id: inputChannels));
-          final chats = switch (chRes) {
-            tg.MessagesChatsObj(:final chats) => chats,
-            tg.MessagesChatsSlice(:final chats) => chats,
-            _ => const <tg.Chat>[],
-          };
-          for (final chat in chats) {
+      }(),
+      () async {
+        try {
+          final filtersRes = await client.invoke(tg.MessagesGetDialogFiltersRequest());
+          anyDiscoverySucceeded = true;
+          if (filtersRes is tg.MessagesDialogFiltersObj) {
+            final inputChannels = <tg.InputChannel>[];
+            final seenChannelIds = <int>{};
+            for (final f in filtersRes.filters) {
+              final peers = switch (f) {
+                tg.DialogFilterObj(:final includePeers, :final pinnedPeers) => [
+                  ...includePeers,
+                  ...pinnedPeers,
+                ],
+                tg.DialogFilterChatlist(:final includePeers, :final pinnedPeers) => [
+                  ...includePeers,
+                  ...pinnedPeers,
+                ],
+                _ => const <tg.InputPeer>[],
+              };
+              for (final p in peers) {
+                if (p is tg.InputPeerChannel && seenChannelIds.add(p.channelId)) {
+                  inputChannels.add(
+                    tg.InputChannelObj(channelId: p.channelId, accessHash: p.accessHash),
+                  );
+                }
+              }
+            }
+            if (inputChannels.isNotEmpty) {
+              final chRes = await client.invoke(tg.ChannelsGetChannelsRequest(id: inputChannels));
+              final chats = switch (chRes) {
+                tg.MessagesChatsObj(:final chats) => chats,
+                tg.MessagesChatsSlice(:final chats) => chats,
+                _ => const <tg.Chat>[],
+              };
+              for (final chat in chats) {
+                _registerCandidateChat(chat, found);
+              }
+            }
+          }
+        } catch (e) {
+          primaryErr ??= e;
+        }
+      }(),
+    ]);
+
+    // 3. Scan recent dialogs only when root wasn't found yet or full sync was requested.
+    final needDialogs = !quick || _rootChannelId.isEmpty || !found.containsKey(_rootChannelId);
+    if (needDialogs) {
+      try {
+        var offsetDate = 0;
+        var offsetId = 0;
+        tg.InputPeer offsetPeer = tg.InputPeerEmpty();
+        final maxPages = quick ? 1 : 3;
+        for (var page = 0; page < maxPages; page++) {
+          final res = await client.invoke(
+            tg.MessagesGetDialogsRequest(
+              offsetDate: offsetDate,
+              offsetId: offsetId,
+              offsetPeer: offsetPeer,
+              limit: 100,
+              hash: 0,
+            ),
+          );
+          anyDiscoverySucceeded = true;
+          final List<tg.Dialog> dialogsList;
+          final List<tg.Message> msgsList;
+          final List<tg.Chat> chatsList;
+          final List<tg.User> usersList;
+          if (res is tg.MessagesDialogsObj) {
+            dialogsList = res.dialogs;
+            msgsList = res.messages;
+            chatsList = res.chats;
+            usersList = res.users;
+          } else if (res is tg.MessagesDialogsSlice) {
+            dialogsList = res.dialogs;
+            msgsList = res.messages;
+            chatsList = res.chats;
+            usersList = res.users;
+          } else {
+            break;
+          }
+          client.cache.updateFromUsers(usersList);
+          client.cache.updateFromChats(chatsList);
+          for (final chat in chatsList) {
             _registerCandidateChat(chat, found);
           }
-        }
-      }
-    } catch (e) {
-      primaryErr ??= e;
-    }
+          if (dialogsList.length < 100) break;
 
-    // 3. Scan recent dialogs (paginated) as supplement/fallback, non-fatal if Search/Filters worked.
-    try {
-      var offsetDate = 0;
-      var offsetId = 0;
-      tg.InputPeer offsetPeer = tg.InputPeerEmpty();
-      for (var page = 0; page < 3; page++) {
-        final res = await client.invoke(
-          tg.MessagesGetDialogsRequest(
-            offsetDate: offsetDate,
-            offsetId: offsetId,
-            offsetPeer: offsetPeer,
-            limit: 100,
-            hash: 0,
-          ),
-        );
-        anyDiscoverySucceeded = true;
-        final List<tg.Dialog> dialogsList;
-        final List<tg.Message> msgsList;
-        final List<tg.Chat> chatsList;
-        final List<tg.User> usersList;
-        if (res is tg.MessagesDialogsObj) {
-          dialogsList = res.dialogs;
-          msgsList = res.messages;
-          chatsList = res.chats;
-          usersList = res.users;
-        } else if (res is tg.MessagesDialogsSlice) {
-          dialogsList = res.dialogs;
-          msgsList = res.messages;
-          chatsList = res.chats;
-          usersList = res.users;
-        } else {
-          break;
-        }
-        client.cache.updateFromUsers(usersList);
-        client.cache.updateFromChats(chatsList);
-        for (final chat in chatsList) {
-          _registerCandidateChat(chat, found);
-        }
-        if (dialogsList.length < 100) break;
-
-        final lastDialog = dialogsList.last;
-        tg.Peer? lastPeer;
-        int? lastTopMsgId;
-        if (lastDialog is tg.DialogObj) {
-          lastPeer = lastDialog.peer;
-          lastTopMsgId = lastDialog.topMessage;
-        } else if (lastDialog is tg.DialogFolder) {
-          lastPeer = lastDialog.peer;
-          lastTopMsgId = lastDialog.topMessage;
-        }
-        if (lastPeer == null || lastTopMsgId == null) break;
-
-        int? nextDate;
-        for (final m in msgsList) {
-          if (m is tg.MessageObj && m.id == lastTopMsgId) {
-            nextDate = m.date;
-            break;
-          } else if (m is tg.MessageService && m.id == lastTopMsgId) {
-            nextDate = m.date;
-            break;
+          final lastDialog = dialogsList.last;
+          tg.Peer? lastPeer;
+          int? lastTopMsgId;
+          if (lastDialog is tg.DialogObj) {
+            lastPeer = lastDialog.peer;
+            lastTopMsgId = lastDialog.topMessage;
+          } else if (lastDialog is tg.DialogFolder) {
+            lastPeer = lastDialog.peer;
+            lastTopMsgId = lastDialog.topMessage;
           }
+          if (lastPeer == null || lastTopMsgId == null) break;
+
+          int? nextDate;
+          for (final m in msgsList) {
+            if (m is tg.MessageObj && m.id == lastTopMsgId) {
+              nextDate = m.date;
+              break;
+            } else if (m is tg.MessageService && m.id == lastTopMsgId) {
+              nextDate = m.date;
+              break;
+            }
+          }
+          if (nextDate == null || nextDate == offsetDate) break;
+          offsetDate = nextDate;
+          offsetId = lastTopMsgId;
+          offsetPeer = switch (lastPeer) {
+            tg.PeerUser(:final userId) => tg.InputPeerUser(
+              userId: userId,
+              accessHash: client.cache.getUserAccessHash(userId),
+            ),
+            tg.PeerChat(:final chatId) => tg.InputPeerChat(chatId: chatId),
+            tg.PeerChannel(:final channelId) => tg.InputPeerChannel(
+              channelId: channelId,
+              accessHash: client.cache.getChannelAccessHash(channelId),
+            ),
+            _ => tg.InputPeerEmpty(),
+          };
         }
-        if (nextDate == null || nextDate == offsetDate) break;
-        offsetDate = nextDate;
-        offsetId = lastTopMsgId;
-        offsetPeer = switch (lastPeer) {
-          tg.PeerUser(:final userId) => tg.InputPeerUser(
-            userId: userId,
-            accessHash: client.cache.getUserAccessHash(userId),
-          ),
-          tg.PeerChat(:final chatId) => tg.InputPeerChat(chatId: chatId),
-          tg.PeerChannel(:final channelId) => tg.InputPeerChannel(
-            channelId: channelId,
-            accessHash: client.cache.getChannelAccessHash(channelId),
-          ),
-          _ => tg.InputPeerEmpty(),
-        };
+      } catch (e) {
+        primaryErr ??= e;
       }
-    } catch (e) {
-      primaryErr ??= e;
     }
 
-    if (!anyDiscoverySucceeded && primaryErr != null) {
-      throw primaryErr;
+    final err = primaryErr;
+    if (!anyDiscoverySucceeded && err != null) {
+      throw err;
     }
     return found;
   }
 
-  Future<tg.Channel> _ensureRootChannel(tg.MtpClient client) async {
-    await _loadUniDriveChannels(client);
+  Future<tg.Channel> _ensureRootChannel(tg.MtpClient client, {bool quick = false}) async {
+    await _loadUniDriveChannels(client, quick: quick);
     if (_rootChannelId.isNotEmpty && _channelCache.containsKey(_rootChannelId)) {
       return _channelCache[_rootChannelId]!;
     }
@@ -658,6 +717,28 @@ class StandaloneTelegramPool {
 
   String _bestThumbSize(List<tg.PhotoSize>? sizes) {
     if (sizes == null || sizes.isEmpty) return '';
+    // Prefer compact grid thumbnail ('m' = 320px, 's' = 100px, 'x' = 800px) for fast scrolling.
+    for (final wanted in const ['m', 'x', 's']) {
+      for (final s in sizes) {
+        if (s is tg.PhotoSizeObj && s.type == wanted) return s.type;
+        if (s is tg.PhotoSizeProgressive && s.type == wanted) return s.type;
+      }
+    }
+    for (final s in sizes) {
+      if (s is tg.PhotoSizeObj) return s.type;
+      if (s is tg.PhotoSizeProgressive) return s.type;
+    }
+    return '';
+  }
+
+  String _fullPreviewSize(List<tg.PhotoSize>? sizes) {
+    if (sizes == null || sizes.isEmpty) return '';
+    for (final wanted in const ['y', 'w', 'x', 'm']) {
+      for (final s in sizes) {
+        if (s is tg.PhotoSizeObj && s.type == wanted) return s.type;
+        if (s is tg.PhotoSizeProgressive && s.type == wanted) return s.type;
+      }
+    }
     for (final s in sizes.reversed) {
       if (s is tg.PhotoSizeObj) return s.type;
       if (s is tg.PhotoSizeProgressive) return s.type;
@@ -667,19 +748,19 @@ class StandaloneTelegramPool {
 
   Future<Map<String, dynamic>>? _syncInFlight;
 
-  Future<Map<String, dynamic>> syncCatalog({bool pushSnapshot = true}) {
+  Future<Map<String, dynamic>> syncCatalog({bool pushSnapshot = true, bool quick = false}) {
     final active = _syncInFlight;
     if (active != null) return active;
-    final fut = _syncCatalogImpl(pushSnapshot: pushSnapshot).whenComplete(() {
+    final fut = _syncCatalogImpl(pushSnapshot: pushSnapshot, quick: quick).whenComplete(() {
       _syncInFlight = null;
     });
     _syncInFlight = fut;
     return fut;
   }
 
-  Future<Map<String, dynamic>> _syncCatalogImpl({bool pushSnapshot = true}) async {
+  Future<Map<String, dynamic>> _syncCatalogImpl({bool pushSnapshot = true, bool quick = false}) async {
     final client = await _ensureClient();
-    await _ensureRootChannel(client);
+    await _ensureRootChannel(client, quick: quick);
 
     final knownRemoteIds = <String>{
       for (final f in _files.values)
@@ -720,12 +801,12 @@ class StandaloneTelegramPool {
       }
     }
 
-    // 2. Scan each channel history & look for latest unidrive-index.json + file messages
+    // 2. Scan each channel history (up to 3 channels concurrently) & find latest unidrive-index.json
     Map<String, dynamic>? latestSnapshot;
     var latestSnapMsgId = -1;
     Object? historyErr;
 
-    for (final entry in _channelCache.entries) {
+    Future<void> scanChannel(MapEntry<String, tg.Channel> entry) async {
       final peerId = entry.key;
       final ch = entry.value;
       final peer = tg.InputPeerChannel(channelId: ch.id, accessHash: ch.accessHash ?? 0);
@@ -743,6 +824,7 @@ class StandaloneTelegramPool {
           };
           if (msgs.isEmpty) break;
 
+          var newInPage = 0;
           for (final m in msgs) {
             if (m is! tg.MessageObj) continue;
             final media = m.media;
@@ -778,6 +860,17 @@ class StandaloneTelegramPool {
                   ? await _ensureNestedFolderPath(parsed.folderPath!)
                   : channelToFolderId[peerId];
 
+              final tgMeta = {
+                'kind': 'doc',
+                'id': doc.id,
+                'accessHash': doc.accessHash,
+                'fileReference': base64Encode(doc.fileReference),
+                'dcId': doc.dcId,
+                'thumbSize': _bestThumbSize(doc.thumbs),
+                'previewSize': _fullPreviewSize(doc.thumbs),
+                'peerId': peerId,
+                'msgId': m.id,
+              };
               if (!knownRemoteIds.contains(remoteId)) {
                 final id = 'fil-${_newId()}';
                 final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
@@ -795,32 +888,14 @@ class StandaloneTelegramPool {
                   'trashed_at': null,
                   'created_at': ts,
                   'updated_at': ts,
-                  'tg': {
-                    'kind': 'doc',
-                    'id': doc.id,
-                    'accessHash': doc.accessHash,
-                    'fileReference': base64Encode(doc.fileReference),
-                    'dcId': doc.dcId,
-                    'thumbSize': _bestThumbSize(doc.thumbs),
-                    'peerId': peerId,
-                    'msgId': m.id,
-                  },
+                  'tg': tgMeta,
                 };
                 knownRemoteIds.add(remoteId);
                 recoveredFiles++;
+                newInPage++;
               } else {
-                // Refresh fileReference & tg metadata for fast cached thumbnails
                 final existing = _files.values.firstWhere((f) => f['remote_file_id'] == remoteId);
-                existing['tg'] = {
-                  'kind': 'doc',
-                  'id': doc.id,
-                  'accessHash': doc.accessHash,
-                  'fileReference': base64Encode(doc.fileReference),
-                  'dcId': doc.dcId,
-                  'thumbSize': _bestThumbSize(doc.thumbs),
-                  'peerId': peerId,
-                  'msgId': m.id,
-                };
+                existing['tg'] = tgMeta;
               }
             } else if (media is tg.MessageMediaPhoto && media.photo is tg.PhotoObj) {
               final photo = media.photo as tg.PhotoObj;
@@ -830,6 +905,17 @@ class StandaloneTelegramPool {
               String? folderId = parsed.folderPath != null && parsed.folderPath!.isNotEmpty
                   ? await _ensureNestedFolderPath(parsed.folderPath!)
                   : channelToFolderId[peerId];
+              final tgMeta = {
+                'kind': 'photo',
+                'id': photo.id,
+                'accessHash': photo.accessHash,
+                'fileReference': base64Encode(photo.fileReference),
+                'dcId': photo.dcId,
+                'thumbSize': _bestThumbSize(photo.sizes),
+                'previewSize': _fullPreviewSize(photo.sizes),
+                'peerId': peerId,
+                'msgId': m.id,
+              };
               if (!knownRemoteIds.contains(remoteId)) {
                 final id = 'fil-${_newId()}';
                 final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
@@ -847,21 +933,21 @@ class StandaloneTelegramPool {
                   'trashed_at': null,
                   'created_at': ts,
                   'updated_at': ts,
-                  'tg': {
-                    'kind': 'photo',
-                    'id': photo.id,
-                    'accessHash': photo.accessHash,
-                    'fileReference': base64Encode(photo.fileReference),
-                    'dcId': photo.dcId,
-                    'thumbSize': _bestThumbSize(photo.sizes),
-                    'peerId': peerId,
-                    'msgId': m.id,
-                  },
+                  'tg': tgMeta,
                 };
                 knownRemoteIds.add(remoteId);
                 recoveredFiles++;
+                newInPage++;
+              } else {
+                final existing = _files.values.firstWhere((f) => f['remote_file_id'] == remoteId);
+                existing['tg'] = tgMeta;
               }
             }
+          }
+
+          if (quick && newInPage == 0 && (peerId != _rootChannelId || latestSnapshot != null)) {
+            channelComplete = false; // Incremental stop: don't prune older unseen pages
+            break;
           }
 
           final last = msgs.last;
@@ -881,10 +967,17 @@ class StandaloneTelegramPool {
         completeChannels.add(peerId);
       }
     }
-    if (historyErr != null && _channelCache.isNotEmpty && completeChannels.isEmpty && recoveredFiles == 0 && _files.isEmpty) {
+
+    final entries = _channelCache.entries.toList();
+    for (var i = 0; i < entries.length; i += 3) {
+      final batch = entries.skip(i).take(3).map(scanChannel);
+      await Future.wait(batch);
+    }
+    final hErr = historyErr;
+    if (hErr != null && _channelCache.isNotEmpty && completeChannels.isEmpty && recoveredFiles == 0 && _files.isEmpty) {
       await _saveCatalog();
       await _savePrefs();
-      throw historyErr;
+      throw hErr;
     }
 
     // Reconcile files permanently deleted on Desktop/other devices
@@ -905,8 +998,9 @@ class StandaloneTelegramPool {
     }
 
     // 3. Apply snapshot metadata (folders hierarchy, starred, trashed_at) without losing local items
-    if (latestSnapshot != null) {
-      for (final rawFl in (latestSnapshot['folders'] as List<dynamic>? ?? [])) {
+    final snap = latestSnapshot;
+    if (snap != null) {
+      for (final rawFl in (snap['folders'] as List<dynamic>? ?? [])) {
         if (rawFl is Map<String, dynamic> && rawFl['id'] != null) {
           final fid = rawFl['id'].toString();
           if (!_folders.containsKey(fid)) {
@@ -915,7 +1009,7 @@ class StandaloneTelegramPool {
           }
         }
       }
-      for (final rawF in (latestSnapshot['files'] as List<dynamic>? ?? [])) {
+      for (final rawF in (snap['files'] as List<dynamic>? ?? [])) {
         if (rawF is! Map<String, dynamic>) continue;
         final rid = rawF['remote_file_id']?.toString();
         if (rid == null || rid.isEmpty) continue;
@@ -1060,6 +1154,27 @@ class StandaloneTelegramPool {
       if (view == 'trash') return trashed;
       if (trashed) return false;
       if (view == 'starred') return item['starred'] == 1;
+      if (view == 'photos') {
+        final mime = item['mime_type']?.toString() ?? '';
+        final name = (item['name']?.toString() ?? '').toLowerCase();
+        final isMedia = mime.startsWith('image/') ||
+            mime.startsWith('video/') ||
+            name.endsWith('.jpg') ||
+            name.endsWith('.jpeg') ||
+            name.endsWith('.png') ||
+            name.endsWith('.webp') ||
+            name.endsWith('.gif') ||
+            name.endsWith('.heic') ||
+            name.endsWith('.mp4') ||
+            name.endsWith('.mkv') ||
+            name.endsWith('.mov') ||
+            name.endsWith('.webm');
+        if (!isMedia) return false;
+        if (q.isNotEmpty) {
+          return name.contains(q);
+        }
+        return true;
+      }
       if (view == 'recent') return true;
       if (q.isNotEmpty) {
         return (item['name']?.toString().toLowerCase() ?? '').contains(q);
@@ -1067,11 +1182,13 @@ class StandaloneTelegramPool {
       return (item['folder_id']?.toString() ?? '') == (folderId ?? '');
     }
 
-    final folders = _folders.values
-        .where(matchesFolder)
-        .map(DriveFolder.fromJson)
-        .toList()
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final folders = (view == 'photos' || view == 'recent')
+        ? <DriveFolder>[]
+        : (_folders.values
+            .where(matchesFolder)
+            .map(DriveFolder.fromJson)
+            .toList()
+          ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
 
     final files = _files.values
         .where(matchesFile)
@@ -1080,6 +1197,14 @@ class StandaloneTelegramPool {
       ..sort((a, b) => (b.updatedAt ?? '').compareTo(a.updatedAt ?? ''));
 
     return DriveItemsResult(breadcrumbs: breadcrumbs, folders: folders, files: files);
+  }
+
+  List<DriveFolder> getAllFolders() {
+    return _folders.values
+        .where((f) => f['trashed_at'] == null)
+        .map(DriveFolder.fromJson)
+        .toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
   Future<void> createFolder(String name, {String? parentId}) async {
@@ -1138,11 +1263,18 @@ class StandaloneTelegramPool {
     await _saveCatalog();
   }
 
-  Future<void> updateFile(String id, {String? name, bool? starred}) async {
+  Future<void> updateFile(
+    String id, {
+    String? name,
+    bool? starred,
+    bool hasFolderUpdate = false,
+    String? folderId,
+  }) async {
     final f = _files[id];
     if (f == null) return;
     if (name != null && name.trim().isNotEmpty) f['name'] = name.trim();
     if (starred != null) f['starred'] = starred ? 1 : 0;
+    if (hasFolderUpdate) f['folder_id'] = (folderId == null || folderId.isEmpty) ? null : folderId;
     f['updated_at'] = DateTime.now().toIso8601String();
     await _saveCatalog();
   }
@@ -1172,7 +1304,9 @@ class StandaloneTelegramPool {
       if (msgId != null) {
         try {
           final client = await _ensureClient();
-          await _loadUniDriveChannels(client);
+          if (!_channelCache.containsKey(peerId)) {
+            await _loadUniDriveChannels(client, quick: true);
+          }
           final ch = _channelCache[peerId];
           final accessHash = ch?.accessHash ?? 0;
           await client.invoke(
@@ -1204,62 +1338,94 @@ class StandaloneTelegramPool {
     return trashFiles.length;
   }
 
-  Future<Uint8List?> fetchThumbnailBytes(DriveFile file) async {
+  Future<Uint8List?> fetchThumbnailBytes(DriveFile file) {
+    final mem = _memThumbs[file.id];
+    if (mem != null && mem.isNotEmpty) return Future.value(mem);
+    final pending = _thumbInFlight[file.id];
+    if (pending != null) return pending;
+    final fut = _fetchThumbnailImpl(file).whenComplete(() {
+      _thumbInFlight.remove(file.id);
+    });
+    _thumbInFlight[file.id] = fut;
+    return fut;
+  }
+
+  Future<Uint8List?> _fetchThumbnailImpl(DriveFile file) async {
     final tDir = await _thumbDir();
     final cacheFile = File('${tDir.path}${Platform.pathSeparator}${file.id}.jpg');
     if (cacheFile.existsSync()) {
-      return cacheFile.readAsBytes();
+      final diskBytes = await cacheFile.readAsBytes();
+      if (diskBytes.isNotEmpty) {
+        _putMemThumb(file.id, diskBytes);
+        return diskBytes;
+      }
     }
     final raw = _files[file.id];
     final meta = raw?['tg'];
     if (meta is! Map<String, dynamic>) return null;
-    try {
-      final client = await _ensureClient();
-      final docId = (meta['id'] as num).toInt();
-      final accessHash = (meta['accessHash'] as num).toInt();
-      final fileRef = base64Decode(meta['fileReference'].toString());
-      final dcId = (meta['dcId'] as num).toInt();
-      final thumbSize = meta['thumbSize']?.toString() ?? '';
-      if (thumbSize.isEmpty) return null;
+    return _withThumbGate(() async {
+      try {
+        final client = await _ensureClient();
+        final docId = (meta['id'] as num).toInt();
+        final accessHash = (meta['accessHash'] as num).toInt();
+        final fileRef = base64Decode(meta['fileReference'].toString());
+        final dcId = (meta['dcId'] as num).toInt();
+        final thumbSize = meta['thumbSize']?.toString() ?? '';
+        if (thumbSize.isEmpty) return null;
 
-      final tg.InputFileLocation loc = meta['kind'] == 'photo'
-          ? tg.InputPhotoFileLocation(
-              id: docId,
-              accessHash: accessHash,
-              fileReference: fileRef,
-              thumbSize: thumbSize,
-            )
-          : tg.InputDocumentFileLocation(
-              id: docId,
-              accessHash: accessHash,
-              fileReference: fileRef,
-              thumbSize: thumbSize,
-            );
-      final bytes = await client.downloadFile(loc, dcId: dcId);
-      if (bytes.isNotEmpty) {
-        await cacheFile.writeAsBytes(bytes);
-        return bytes;
-      }
-    } catch (_) {}
-    return null;
+        final tg.InputFileLocation loc = meta['kind'] == 'photo'
+            ? tg.InputPhotoFileLocation(
+                id: docId,
+                accessHash: accessHash,
+                fileReference: fileRef,
+                thumbSize: thumbSize,
+              )
+            : tg.InputDocumentFileLocation(
+                id: docId,
+                accessHash: accessHash,
+                fileReference: fileRef,
+                thumbSize: thumbSize,
+              );
+        final bytes = await client.downloadFile(loc, dcId: dcId);
+        if (bytes.isNotEmpty) {
+          _putMemThumb(file.id, bytes);
+          unawaited(cacheFile.writeAsBytes(bytes).catchError((_) => cacheFile));
+          return bytes;
+        }
+      } catch (_) {}
+      return null;
+    });
   }
 
-  Future<Uint8List?> fetchPreviewBytes(DriveFile file) async {
+  Future<Uint8List?> fetchPreviewBytes(DriveFile file) {
+    final mem = _memPreviews[file.id];
+    if (mem != null && mem.isNotEmpty) return Future.value(mem);
+    final pending = _previewInFlight[file.id];
+    if (pending != null) return pending;
+    final fut = _fetchPreviewImpl(file).whenComplete(() {
+      _previewInFlight.remove(file.id);
+    });
+    _previewInFlight[file.id] = fut;
+    return fut;
+  }
+
+  Future<Uint8List?> _fetchPreviewImpl(DriveFile file) async {
     final raw = _files[file.id];
     final meta = raw?['tg'];
-    if (meta is! Map<String, dynamic>) return null;
+    if (meta is! Map<String, dynamic>) return fetchThumbnailBytes(file);
     try {
       final client = await _ensureClient();
       final docId = (meta['id'] as num).toInt();
       final accessHash = (meta['accessHash'] as num).toInt();
       final fileRef = base64Decode(meta['fileReference'].toString());
       final dcId = (meta['dcId'] as num).toInt();
+      final previewSize = meta['previewSize']?.toString() ?? meta['thumbSize']?.toString() ?? '';
       final tg.InputFileLocation loc = meta['kind'] == 'photo'
           ? tg.InputPhotoFileLocation(
               id: docId,
               accessHash: accessHash,
               fileReference: fileRef,
-              thumbSize: meta['thumbSize']?.toString() ?? '',
+              thumbSize: previewSize,
             )
           : tg.InputDocumentFileLocation(
               id: docId,
@@ -1267,10 +1433,13 @@ class StandaloneTelegramPool {
               fileReference: fileRef,
               thumbSize: '',
             );
-      return await client.downloadFile(loc, dcId: dcId, size: file.size);
-    } catch (_) {
-      return fetchThumbnailBytes(file);
-    }
+      final bytes = await client.downloadFile(loc, dcId: dcId, size: file.size);
+      if (bytes.isNotEmpty) {
+        _putMemPreview(file.id, bytes);
+        return bytes;
+      }
+    } catch (_) {}
+    return fetchThumbnailBytes(file);
   }
 
   Future<String> downloadAndOpenFile(
@@ -1641,11 +1810,29 @@ class StandaloneTelegramPool {
           );
 
           int msgId = 0;
+          Map<String, dynamic>? tgMeta;
           if (sendRes is tg.UpdatesObj) {
             for (final u in sendRes.updates) {
               if (u is tg.UpdateMessageID) {
                 msgId = u.id;
-                break;
+              } else if (u is tg.UpdateNewChannelMessage && u.message is tg.MessageObj) {
+                final m = u.message as tg.MessageObj;
+                if (msgId == 0) msgId = m.id;
+                final media = m.media;
+                if (media is tg.MessageMediaDocument && media.document is tg.DocumentObj) {
+                  final doc = media.document as tg.DocumentObj;
+                  tgMeta = {
+                    'kind': 'doc',
+                    'id': doc.id,
+                    'accessHash': doc.accessHash,
+                    'fileReference': base64Encode(doc.fileReference),
+                    'dcId': doc.dcId,
+                    'thumbSize': _bestThumbSize(doc.thumbs),
+                    'previewSize': _fullPreviewSize(doc.thumbs),
+                    'peerId': peerId,
+                    'msgId': m.id,
+                  };
+                }
               }
             }
           }
@@ -1653,11 +1840,12 @@ class StandaloneTelegramPool {
           final nowIso = DateTime.now().toIso8601String();
           final fileId = 'fil-${_newId()}';
           final size = await file.length();
+          final mime = _guessMimeType(fileName);
           _files[fileId] = {
             'id': fileId,
             'folder_id': folderId,
             'name': fileName,
-            'mime_type': _guessMimeType(fileName),
+            'mime_type': mime,
             'size': size,
             'account_id': 'tg-standalone',
             'account_email': handle,
@@ -1667,7 +1855,19 @@ class StandaloneTelegramPool {
             'trashed_at': null,
             'created_at': nowIso,
             'updated_at': nowIso,
+            'tg': ?tgMeta,
           };
+          if (mime.startsWith('image/') && size <= 8 * 1024 * 1024) {
+            try {
+              final imgBytes = await file.readAsBytes();
+              if (imgBytes.isNotEmpty) {
+                _putMemThumb(fileId, imgBytes);
+                final tDir = await _thumbDir();
+                final thumbFile = File('${tDir.path}${Platform.pathSeparator}$fileId.jpg');
+                unawaited(thumbFile.writeAsBytes(imgBytes).catchError((_) => thumbFile));
+              }
+            } catch (_) {}
+          }
           await _saveCatalog();
 
           j['status'] = 'done';

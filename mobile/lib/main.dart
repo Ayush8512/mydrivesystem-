@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'models/models.dart';
 import 'screens/connect_screen.dart';
@@ -7,6 +8,12 @@ import 'services/api_client.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+    ),
+  );
   runApp(const OmniDriveApp());
 }
 
@@ -59,9 +66,29 @@ class _OmniDriveAppState extends State<OmniDriveApp> {
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF1A73E8),
-          surface: const Color(0xFFF8FAFC),
+          surface: const Color(0xFFFAFAFC),
         ),
-        scaffoldBackgroundColor: const Color(0xFFF5F7FB),
+        scaffoldBackgroundColor: const Color(0xFFF6F8FC),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFFF6F8FC),
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0.5,
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: const Color(0xFFD2E3FC),
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              fontSize: 12,
+              fontWeight: states.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
       ),
       home: _loading
           ? const Scaffold(

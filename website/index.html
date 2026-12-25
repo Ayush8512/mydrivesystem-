@@ -3,225 +3,622 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>OmniDrive Pool (UniDrive) — Desktop &amp; Mobile Cloud Pool</title>
+    <title>OmniDrive Pool — Unified Unlimited Cloud &amp; Photo Pool</title>
     <meta
       name="description"
-      content="Merge unlimited Telegram storage and 15 GB Google Drive accounts into one unified drive across Windows Desktop and Android/iOS Mobile."
+      content="Merge unlimited Telegram storage and multiple 15 GB Google Drive accounts into one fast drive across Windows Desktop and Android Mobile with a Google Photos timeline."
     />
     <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <header class="nav-wrap">
-      <nav class="nav container">
+    <header class="site-header">
+      <div class="container nav-bar">
         <a class="brand" href="#">
-          <img src="/icon.png" alt="OmniDrive Pool" class="brand-logo" />
-          <span>OmniDrive Pool</span>
-          <span class="version-pill" id="latest-tag">v1.6.0</span>
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 36 36" fill="none">
+              <path
+                d="M18 2L22.2 13.8L34 18L22.2 22.2L18 34L13.8 22.2L2 18L13.8 13.8L18 2Z"
+                fill="#191A23"
+                stroke="#191A23"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+              />
+              <circle cx="18" cy="18" r="4.5" fill="#B9FF66" />
+            </svg>
+          </span>
+          <span class="brand-name">OmniDrive</span>
+          <span class="version-pill" id="latest-tag">v1.6.2</span>
         </a>
-        <div class="nav-links">
+
+        <button
+          class="menu-toggle"
+          id="menu-toggle"
+          type="button"
+          aria-label="Toggle navigation"
+          aria-expanded="false"
+        >
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
+
+        <nav class="nav-links" id="nav-links">
           <a href="#downloads">Downloads</a>
           <a href="#features">Features</a>
-          <a href="#sync-guide">How Sync Works</a>
+          <a href="#architecture">Sync Modes</a>
+          <a href="#process">How It Works</a>
           <a
+            class="nav-cta"
             href="https://github.com/Ayush8512/mydrivesystem-"
             target="_blank"
             rel="noopener noreferrer"
-            class="btn btn-ghost"
           >
-            GitHub
+            GitHub Source
           </a>
-        </div>
-      </nav>
+        </nav>
+      </div>
     </header>
 
     <main>
+      <!-- Hero Section (Positivus split layout) -->
       <section class="hero container">
-        <div class="hero-badge">Open Source • Windows Desktop + Android Mobile</div>
-        <h1>
-          One Unified Drive.<br />
-          <span class="gradient-text">Unlimited Telegram + Google Drive Pool.</span>
-        </h1>
-        <p class="hero-sub">
-          Combine unlimited Telegram cloud channels (up to 2–4 GB per file) with multiple 15 GB
-          Google Drive accounts into a single fast workspace. Pause &amp; resume huge uploads,
-          mount as a local Windows Drive, and run standalone on Android with automatic desktop sync.
-        </p>
+        <div class="hero-copy">
+          <div class="hero-tag">Open Source • Windows Desktop + Android Photos App</div>
+          <h1>One Unified Pool for Unlimited Cloud &amp; Photos.</h1>
+          <p class="hero-sub">
+            Combine unlimited Telegram storage channels (up to 4 GB per file) with multiple 15 GB
+            Google Drive accounts into a single fast drive—complete with a Google Photos timeline on
+            Android, Explorer drive mount on Windows, and Pause/Start upload queues.
+          </p>
+          <div class="hero-actions">
+            <a href="#downloads" class="btn btn-dark">Download App</a>
+            <a href="#process" class="btn btn-lime">See How Sync Works</a>
+          </div>
+          <p class="release-status" id="release-status">
+            Checking latest GitHub release assets...
+          </p>
+        </div>
 
-        <div class="download-grid" id="downloads">
-          <article class="dl-card featured">
-            <div class="dl-top">
-              <span class="platform-tag win">Windows Desktop</span>
-              <span class="dl-meta" id="win-meta">v1.6.0 • x64 Installer</span>
+        <div class="hero-art" aria-hidden="true">
+          <svg viewBox="0 0 520 420" fill="none" class="hero-svg">
+            <!-- Soft orbit rings -->
+            <ellipse
+              cx="265"
+              cy="210"
+              rx="208"
+              ry="108"
+              transform="rotate(-16 265 210)"
+              stroke="#191A23"
+              stroke-width="2"
+            />
+            <ellipse
+              cx="265"
+              cy="210"
+              rx="180"
+              ry="84"
+              transform="rotate(14 265 210)"
+              stroke="#191A23"
+              stroke-width="1.5"
+              stroke-dasharray="6 6"
+            />
+
+            <!-- Floating starburst accents -->
+            <path
+              d="M84 62L92 84L114 92L92 100L84 122L76 100L54 92L76 84L84 62Z"
+              fill="#191A23"
+            />
+            <path
+              d="M446 286L453 305L472 312L453 319L446 338L439 319L420 312L439 305L446 286Z"
+              fill="#B9FF66"
+              stroke="#191A23"
+              stroke-width="2"
+            />
+            <circle cx="435" cy="96" r="14" fill="#B9FF66" stroke="#191A23" stroke-width="2" />
+            <circle cx="96" cy="316" r="11" fill="#191A23" />
+
+            <!-- Central Pool Hub Card -->
+            <rect
+              x="160"
+              y="120"
+              width="210"
+              height="176"
+              rx="26"
+              fill="#B9FF66"
+              stroke="#191A23"
+              stroke-width="2.5"
+            />
+            <rect
+              x="152"
+              y="112"
+              width="210"
+              height="176"
+              rx="26"
+              fill="#FFFFFF"
+              stroke="#191A23"
+              stroke-width="2.5"
+            />
+            <rect x="174" y="136" width="106" height="24" rx="8" fill="#191A23" />
+            <text
+              x="186"
+              y="153"
+              fill="#B9FF66"
+              font-family="Space Grotesk, sans-serif"
+              font-size="12"
+              font-weight="700"
+            >
+              OMNIDRIVE POOL
+            </text>
+            <rect x="174" y="176" width="166" height="16" rx="8" fill="#F3F3F3" stroke="#191A23" stroke-width="1.5" />
+            <rect x="174" y="176" width="118" height="16" rx="8" fill="#B9FF66" stroke="#191A23" stroke-width="1.5" />
+            <rect x="174" y="206" width="76" height="58" rx="14" fill="#191A23" />
+            <text x="188" y="232" fill="#FFFFFF" font-family="Space Grotesk, sans-serif" font-size="11" font-weight="700">TELEGRAM</text>
+            <text x="188" y="250" fill="#B9FF66" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700">UNLIMITED</text>
+            <rect x="262" y="206" width="78" height="58" rx="14" fill="#F3F3F3" stroke="#191A23" stroke-width="1.5" />
+            <text x="275" y="232" fill="#191A23" font-family="Space Grotesk, sans-serif" font-size="11" font-weight="700">G-DRIVE</text>
+            <text x="275" y="250" fill="#191A23" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700">15 GB x N</text>
+
+            <!-- Floating Badges -->
+            <g transform="translate(340, 48)">
+              <rect width="136" height="46" rx="23" fill="#191A23" />
+              <circle cx="24" cy="23" r="10" fill="#B9FF66" />
+              <text x="42" y="28" fill="#FFFFFF" font-family="Space Grotesk, sans-serif" font-size="12" font-weight="700">2-Way Sync</text>
+            </g>
+            <g transform="translate(38, 224)">
+              <rect width="138" height="46" rx="23" fill="#B9FF66" stroke="#191A23" stroke-width="2" />
+              <text x="18" y="28" fill="#191A23" font-family="Space Grotesk, sans-serif" font-size="12" font-weight="700">Photos Timeline</text>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <!-- Platform & Capability Strip -->
+      <section class="logo-strip container" aria-label="Supported platforms and protocols">
+        <div class="strip-item">Windows 11/10 (.exe)</div>
+        <div class="strip-item">Android App (.apk)</div>
+        <div class="strip-item">Telegram MTProto</div>
+        <div class="strip-item">Google Drive OAuth</div>
+        <div class="strip-item">Google Photos Grid</div>
+        <div class="strip-item">AES-256-GCM Local</div>
+      </section>
+
+      <!-- Downloads Section -->
+      <section class="section container" id="downloads">
+        <div class="section-header">
+          <h2 class="highlight-title"><span>Downloads</span></h2>
+          <p>
+            Install on your Windows laptop and Android phone—both stay automatically synced through
+            your private Telegram channels and local Wi-Fi pairing.
+          </p>
+        </div>
+
+        <div class="download-grid">
+          <article class="neo-card card-light">
+            <div class="card-badge-row">
+              <span class="pill-tag pill-lime">Windows x64 Desktop</span>
+              <span class="meta-text" id="win-meta">v1.6.2 • Installer</span>
             </div>
-            <h2>UniDrive Desktop (.exe)</h2>
-            <p>
-              Includes background queue with Pause/Start, 2-way Windows Explorer folder &amp; drive
-              mount, thumbnail cache, and 6-digit phone Wi-Fi pairing.
+            <h3>UniDrive Desktop (.exe)</h3>
+            <p class="card-desc">
+              Mount your unified cloud pool in Windows File Explorer, manage multi-gigabyte batch
+              uploads with Pause &amp; Start, and pair your phone via a 6-digit Wi-Fi code.
             </p>
-            <div class="dl-actions">
+            <div class="card-actions">
               <a
                 id="btn-win-exe"
-                class="btn btn-primary"
+                class="btn btn-dark"
                 href="https://github.com/Ayush8512/mydrivesystem-/releases/latest"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Download Windows Setup (.exe)
+                Download Setup (.exe)
               </a>
               <a
                 id="btn-win-appx"
-                class="btn btn-secondary"
+                class="btn btn-outline"
                 href="https://github.com/Ayush8512/mydrivesystem-/releases/latest"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Store Package (.appx)
+                Store (.appx)
               </a>
             </div>
           </article>
 
-          <article class="dl-card">
-            <div class="dl-top">
-              <span class="platform-tag android">Android &amp; iOS Mobile</span>
-              <span class="dl-meta" id="apk-meta">v1.6.0 • Standalone + Sync</span>
+          <article class="neo-card card-dark">
+            <div class="card-badge-row">
+              <span class="pill-tag pill-white">Android Mobile App</span>
+              <span class="meta-text meta-light" id="apk-meta">v1.6.2 • Photos + Standalone</span>
             </div>
-            <h2>OmniDrive Mobile (.apk)</h2>
-            <p>
-              Works standalone directly with Telegram on 4G/5G/Wi-Fi even when your PC is off, OR
-              pairs with your PC over Wi-Fi using a 6-digit code.
+            <h3>OmniDrive Mobile (.apk)</h3>
+            <p class="card-desc">
+              Browse all pooled photos &amp; videos in a fast Google Photos-style timeline, pinch-zoom
+              in full-screen swipe viewer, and run standalone directly on Telegram anywhere.
             </p>
-            <div class="dl-actions">
+            <div class="card-actions">
               <a
                 id="btn-android-apk"
-                class="btn btn-emerald"
+                class="btn btn-lime"
                 href="https://github.com/Ayush8512/mydrivesystem-/releases/latest"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Download Android APK
+                Download Android (.apk)
               </a>
               <a
-                class="btn btn-secondary"
+                class="btn btn-outline-light"
                 href="https://github.com/Ayush8512/mydrivesystem-/tree/main/mobile"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                iOS / Flutter Source
+                Flutter Source
               </a>
             </div>
           </article>
         </div>
-
-        <p class="release-status" id="release-status">
-          Checking latest GitHub release assets...
-        </p>
       </section>
 
-      <section class="features container" id="features">
-        <div class="section-head">
-          <h2>Built for Massive Libraries</h2>
-          <p>Designed around real-world multi-gigabyte video lectures, photo archives, and folders.</p>
+      <!-- Services / Features Grid (Positivus 6 alternating neo-brutalist cards) -->
+      <section class="section container" id="features">
+        <div class="section-header">
+          <h2 class="highlight-title"><span>Core Features</span></h2>
+          <p>
+            Everything required to replace fragmented cloud drives and keep huge photo, video, and
+            study libraries fast and organized.
+          </p>
         </div>
-        <div class="feature-grid">
-          <div class="f-card">
-            <h3>Pause &amp; Start Queue</h3>
+
+        <div class="services-grid">
+          <article class="service-card theme-gray">
+            <div class="service-left">
+              <div class="service-title">
+                <span class="hl-lime">Google Photos</span><br />
+                <span class="hl-lime">Timeline &amp; Viewer</span>
+              </div>
+              <a href="#downloads" class="service-link">
+                <span class="arrow-circle dark-circle">↗</span>
+                <span>Get Android App</span>
+              </a>
+            </div>
+            <div class="service-icon">
+              <svg width="86" height="86" viewBox="0 0 86 86" fill="none">
+                <rect x="8" y="12" width="32" height="32" rx="8" fill="#B9FF66" stroke="#191A23" stroke-width="2" />
+                <rect x="46" y="12" width="32" height="32" rx="8" fill="#FFFFFF" stroke="#191A23" stroke-width="2" />
+                <rect x="8" y="50" width="32" height="24" rx="8" fill="#191A23" />
+                <rect x="46" y="50" width="32" height="24" rx="8" fill="#FFFFFF" stroke="#191A23" stroke-width="2" />
+              </svg>
+            </div>
+          </article>
+
+          <article class="service-card theme-lime">
+            <div class="service-left">
+              <div class="service-title">
+                <span class="hl-white">Unlimited</span><br />
+                <span class="hl-white">Telegram Pool</span>
+              </div>
+              <a href="#architecture" class="service-link">
+                <span class="arrow-circle dark-circle">↗</span>
+                <span>Explore Architecture</span>
+              </a>
+            </div>
+            <div class="service-icon">
+              <svg width="86" height="86" viewBox="0 0 86 86" fill="none">
+                <circle cx="43" cy="43" r="32" fill="#FFFFFF" stroke="#191A23" stroke-width="2" />
+                <path d="M25 44L58 29L51 59L40 49L25 44Z" fill="#191A23" />
+                <path d="M40 49L58 29" stroke="#B9FF66" stroke-width="2.5" />
+              </svg>
+            </div>
+          </article>
+
+          <article class="service-card theme-dark">
+            <div class="service-left">
+              <div class="service-title">
+                <span class="hl-white">Pause &amp; Start</span><br />
+                <span class="hl-white">Upload Queue</span>
+              </div>
+              <a href="#process" class="service-link link-light">
+                <span class="arrow-circle light-circle">↗</span>
+                <span>Zero Lost Progress</span>
+              </a>
+            </div>
+            <div class="service-icon">
+              <svg width="86" height="86" viewBox="0 0 86 86" fill="none">
+                <rect x="12" y="16" width="62" height="54" rx="14" fill="#FFFFFF" />
+                <rect x="27" y="30" width="9" height="26" rx="3" fill="#191A23" />
+                <path d="M45 30L63 43L45 56V30Z" fill="#B9FF66" stroke="#191A23" stroke-width="2" stroke-linejoin="round" />
+              </svg>
+            </div>
+          </article>
+
+          <article class="service-card theme-gray">
+            <div class="service-left">
+              <div class="service-title">
+                <span class="hl-lime">2-Way Cloud</span><br />
+                <span class="hl-lime">&amp; Phone Sync</span>
+              </div>
+              <a href="#architecture" class="service-link">
+                <span class="arrow-circle dark-circle">↗</span>
+                <span>Folder Snapshots</span>
+              </a>
+            </div>
+            <div class="service-icon">
+              <svg width="86" height="86" viewBox="0 0 86 86" fill="none">
+                <path d="M22 34C22 25 32 18 43 18C53 18 61 23 63 31" stroke="#191A23" stroke-width="3" stroke-linecap="round" />
+                <path d="M64 52C64 61 54 68 43 68C33 68 25 63 23 55" stroke="#191A23" stroke-width="3" stroke-linecap="round" />
+                <circle cx="24" cy="43" r="10" fill="#B9FF66" stroke="#191A23" stroke-width="2" />
+                <circle cx="62" cy="43" r="10" fill="#191A23" />
+              </svg>
+            </div>
+          </article>
+
+          <article class="service-card theme-lime">
+            <div class="service-left">
+              <div class="service-title">
+                <span class="hl-white">Windows Drive</span><br />
+                <span class="hl-white">&amp; Drag-Drop</span>
+              </div>
+              <a href="#downloads" class="service-link">
+                <span class="arrow-circle dark-circle">↗</span>
+                <span>Mount on Windows</span>
+              </a>
+            </div>
+            <div class="service-icon">
+              <svg width="86" height="86" viewBox="0 0 86 86" fill="none">
+                <path d="M12 24H36L43 31H74V65H12V24Z" fill="#FFFFFF" stroke="#191A23" stroke-width="2.5" stroke-linejoin="round" />
+                <rect x="24" y="42" width="38" height="12" rx="4" fill="#191A23" />
+              </svg>
+            </div>
+          </article>
+
+          <article class="service-card theme-dark">
+            <div class="service-left">
+              <div class="service-title">
+                <span class="hl-lime">AES-256-GCM</span><br />
+                <span class="hl-lime">Local Vault</span>
+              </div>
+              <a href="https://github.com/Ayush8512/mydrivesystem-/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="service-link link-light">
+                <span class="arrow-circle light-circle">↗</span>
+                <span>Read Privacy Policy</span>
+              </a>
+            </div>
+            <div class="service-icon">
+              <svg width="86" height="86" viewBox="0 0 86 86" fill="none">
+                <rect x="20" y="38" width="46" height="32" rx="10" fill="#B9FF66" />
+                <path d="M30 38V28C30 20.8 35.8 15 43 15C50.2 15 56 20.8 56 28V38" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" />
+                <circle cx="43" cy="54" r="5" fill="#191A23" />
+              </svg>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Call To Action Banner -->
+      <section class="container">
+        <div class="cta-banner">
+          <div class="cta-text">
+            <h3>Stop paying for extra cloud tiers.</h3>
             <p>
-              Upload hundreds of files in one batch, pause anytime without losing staged files or
-              progress, and hit Start whenever you want to continue.
+              Pool your existing Google Drives and Telegram channels into one fast library—no
+              external server needed, 100% under your own control.
             </p>
+            <div class="hero-actions">
+              <a href="#downloads" class="btn btn-dark">Get OmniDrive v1.6.2</a>
+              <a
+                href="https://github.com/Ayush8512/mydrivesystem-/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-outline"
+              >
+                All Releases
+              </a>
+            </div>
           </div>
-          <div class="f-card">
-            <h3>Standalone Mobile Engine</h3>
-            <p>
-              Log in with your Telegram account directly inside the Android app—browse, preview,
-              upload, and download anywhere even with your PC switched off.
-            </p>
-          </div>
-          <div class="f-card">
-            <h3>2-Way Desktop &amp; Mobile Sync</h3>
-            <p>
-              Folder hierarchy tags (<code>[UniDrive|folder:...]</code>) and
-              <code>unidrive-index.json</code> snapshots keep phone and PC libraries unified.
-            </p>
-          </div>
-          <div class="f-card">
-            <h3>Telegram + Google Drive Merger</h3>
-            <p>
-              Automatically picks the best destination node (Unlimited Telegram or Most-Free-Space
-              Google Drive) with automatic flood-wait pacing.
-            </p>
-          </div>
-          <div class="f-card">
-            <h3>Windows Explorer Drive</h3>
-            <p>
-              Mount your cloud pool as a drive letter on Windows for drag-and-drop access directly
-              from File Explorer.
-            </p>
-          </div>
-          <div class="f-card">
-            <h3>Private &amp; Encrypted</h3>
-            <p>
-              Your credentials and sessions stay encrypted locally on your own device using
-              AES-256-GCM—no third-party storage server required.
-            </p>
+          <div class="cta-visual" aria-hidden="true">
+            <svg width="220" height="170" viewBox="0 0 220 170" fill="none">
+              <circle cx="110" cy="85" r="64" fill="#B9FF66" stroke="#191A23" stroke-width="2.5" />
+              <path
+                d="M110 18L121 74L177 85L121 96L110 152L99 96L43 85L99 74L110 18Z"
+                fill="#191A23"
+              />
+              <circle cx="110" cy="85" r="14" fill="#FFFFFF" />
+            </svg>
           </div>
         </div>
       </section>
 
-      <section class="guide container" id="sync-guide">
-        <div class="section-head">
-          <h2>Quick Setup Guide</h2>
-          <p>Three flexible ways to use OmniDrive Pool across phone and laptop.</p>
+      <!-- Architecture / Sync Modes (Positivus Dark Case Studies Strip) -->
+      <section class="section container" id="architecture">
+        <div class="section-header">
+          <h2 class="highlight-title"><span>Sync Architecture</span></h2>
+          <p>
+            Phone aur PC aapke apne Telegram UniDrive channels aur local Wi-Fi ke through seedha sync
+            rehte hain.
+          </p>
         </div>
-        <div class="steps-grid">
-          <div class="step-card">
-            <span class="step-num">1</span>
-            <h3>Desktop Mode (Windows)</h3>
+
+        <div class="dark-strip">
+          <div class="strip-col">
+            <h4>Standalone Mobile Engine</h4>
             <p>
-              Install <strong>UniDrive Setup (.exe)</strong>, connect Telegram or Google Drive, and
-              drop folders right into your pool. Click <strong>Sync Mobile &amp; Cloud Catalog</strong>
-              to push your latest folder index.
+              Runs pure-Dart MTProto directly on Android. Even if your laptop is turned off, log in
+              with Telegram and browse, upload, or preview your entire photo archive on 4G/5G.
             </p>
+            <a href="#downloads" class="lime-link">Get Mobile APK <span>↗</span></a>
           </div>
-          <div class="step-card">
-            <span class="step-num">2</span>
-            <h3>Phone Standalone (PC Off)</h3>
+          <div class="strip-divider" aria-hidden="true"></div>
+          <div class="strip-col">
+            <h4>PC Wi-Fi 6-Digit Pairing</h4>
             <p>
-              Open <strong>OmniDrive Mobile</strong>, choose the <strong>Standalone</strong> tab, and
-              sign in with Telegram. Every folder and lecture from Desktop appears automatically!
+              Generate a one-time 6-digit pairing code in Desktop OAuth Setup when on home Wi-Fi to
+              manage Google Drive nodes and desktop upload queues straight from your phone.
             </p>
+            <a href="#process" class="lime-link">View Setup Steps <span>↗</span></a>
           </div>
-          <div class="step-card">
-            <span class="step-num">3</span>
-            <h3>PC Wi-Fi Fast Mode</h3>
+          <div class="strip-divider" aria-hidden="true"></div>
+          <div class="strip-col">
+            <h4>Folder Tags &amp; Recovery Index</h4>
             <p>
-              At home on Wi-Fi, open Desktop <strong>OAuth Setup</strong>, generate a
-              <strong>6-Digit Phone Pairing Code</strong>, and connect your phone for full Google
-              Drive + Windows Sync queue control.
+              Every file carries structured <code>[UniDrive|folder:...]</code> tags alongside
+              <code>unidrive-index.json</code> snapshots in your private Root channel so uninstalling
+              never loses your folder hierarchy.
             </p>
+            <a
+              href="https://github.com/Ayush8512/mydrivesystem-"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="lime-link"
+            >
+              Inspect Source <span>↗</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Working Process Accordion (Positivus Signature Accordion) -->
+      <section class="section container" id="process">
+        <div class="section-header">
+          <h2 class="highlight-title"><span>How Sync Works</span></h2>
+          <p>4 simple steps to connect your Windows PC and Android phone into one pool.</p>
+        </div>
+
+        <div class="accordion-list" id="accordion-list">
+          <div class="acc-item is-open">
+            <button class="acc-trigger" type="button" aria-expanded="true">
+              <span class="acc-left">
+                <span class="acc-num">01</span>
+                <span class="acc-title">Install Windows Desktop or Android Mobile App</span>
+              </span>
+              <span class="acc-icon" aria-hidden="true">−</span>
+            </button>
+            <div class="acc-panel">
+              <p>
+                Download <strong>UniDrive Setup (.exe)</strong> for Windows 10/11 or
+                <strong>OmniDrive-Mobile.apk</strong> for Android. All sessions, API keys, and
+                upload queues stay stored privately on your own hardware.
+              </p>
+            </div>
+          </div>
+
+          <div class="acc-item">
+            <button class="acc-trigger" type="button" aria-expanded="false">
+              <span class="acc-left">
+                <span class="acc-num">02</span>
+                <span class="acc-title">Connect Unlimited Telegram &amp; Google Drive Accounts</span>
+              </span>
+              <span class="acc-icon" aria-hidden="true">+</span>
+            </button>
+            <div class="acc-panel">
+              <p>
+                Sign in with your Telegram phone number (+ OTP / 2FA) using your own API ID &amp;
+                Hash from my.telegram.org, and optionally attach multiple 15 GB Google Drive
+                accounts. OmniDrive automatically creates private <code>UniDrive - Root</code> and
+                folder channels.
+              </p>
+            </div>
+          </div>
+
+          <div class="acc-item">
+            <button class="acc-trigger" type="button" aria-expanded="false">
+              <span class="acc-left">
+                <span class="acc-num">03</span>
+                <span class="acc-title">Upload Photos, Videos &amp; Folders with Pause / Start</span>
+              </span>
+              <span class="acc-icon" aria-hidden="true">+</span>
+            </button>
+            <div class="acc-panel">
+              <p>
+                Queue hundreds of lectures, photos, or folders at once. Pause uploads anytime—even if
+                you shut down your laptop or close the app—and hit Start later to continue from
+                exactly where you paused, with automatic Telegram rate-limit handling.
+              </p>
+            </div>
+          </div>
+
+          <div class="acc-item">
+            <button class="acc-trigger" type="button" aria-expanded="false">
+              <span class="acc-left">
+                <span class="acc-num">04</span>
+                <span class="acc-title">Browse Anywhere via Google Photos Timeline &amp; Explorer</span>
+              </span>
+              <span class="acc-icon" aria-hidden="true">+</span>
+            </button>
+            <div class="acc-panel">
+              <p>
+                Open the <strong>Photos</strong> tab on Android for a date-grouped gallery with fast
+                cached thumbnails and pinch-to-zoom swiping, or drag and drop directly inside your
+                mounted OmniDrive Windows Explorer drive.
+              </p>
+            </div>
           </div>
         </div>
       </section>
     </main>
 
-    <footer class="footer container">
-      <div>OmniDrive Pool (UniDrive) • Built by Ayush_8512</div>
-      <div class="footer-links">
-        <a
-          href="https://github.com/Ayush8512/mydrivesystem-/blob/main/PRIVACY.md"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Privacy Policy
-        </a>
-        <a
-          href="https://github.com/Ayush8512/mydrivesystem-/releases"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          All Releases
-        </a>
+    <footer class="container">
+      <div class="site-footer">
+        <div class="footer-top">
+          <a class="brand brand-light" href="#">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 36 36" fill="none">
+                <path
+                  d="M18 2L22.2 13.8L34 18L22.2 22.2L18 34L13.8 22.2L2 18L13.8 13.8L18 2Z"
+                  fill="#B9FF66"
+                />
+                <circle cx="18" cy="18" r="4.5" fill="#191A23" />
+              </svg>
+            </span>
+            <span>OmniDrive Pool</span>
+          </a>
+
+          <div class="footer-nav">
+            <a href="#downloads">Downloads</a>
+            <a href="#features">Features</a>
+            <a href="#architecture">Sync Modes</a>
+            <a href="#process">How Sync Works</a>
+            <a
+              href="https://github.com/Ayush8512/mydrivesystem-/blob/main/PRIVACY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Privacy Policy
+            </a>
+          </div>
+        </div>
+
+        <div class="footer-mid">
+          <div class="footer-contact">
+            <span class="pill-tag pill-lime">Open Source Project</span>
+            <p>Maintained by <strong>Ayush_8512</strong></p>
+            <p>Repository: github.com/Ayush8512/mydrivesystem-</p>
+          </div>
+          <div class="footer-box">
+            <a
+              href="https://github.com/Ayush8512/mydrivesystem-/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-lime"
+            >
+              Browse All Releases ↗
+            </a>
+          </div>
+        </div>
+
+        <div class="footer-bottom">
+          <span>© 2026 OmniDrive Pool (UniDrive). MIT Licensed.</span>
+          <a
+            href="https://github.com/Ayush8512/mydrivesystem-"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub Repository
+          </a>
+        </div>
       </div>
     </footer>
 

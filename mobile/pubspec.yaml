@@ -1,10 +1,10 @@
 name: unidrive_mobile
 description: "OmniDrive Pool (UniDrive) mobile app for Android and iOS."
 publish_to: 'none'
-version: 1.6.1+2
+version: 1.6.2+3
 
 environment:
-  sdk: ^3.13.3
+  sdk: ^3.8.0
 
 dependencies:
   flutter:

@@ -1,16 +1,18 @@
 <div align="center">
 
-# UniDrive
+# OmniDrive Pool (UniDrive)
 
-**Unified Multi-Cloud Storage Pool — Merge Telegram (Unlimited) & Google Drive (15 GB × N) into One Drive**
+**Unified Multi-Cloud Storage & Google Photos Pool — Merge Telegram (Unlimited) & Google Drive (15 GB × N) Across Windows Desktop & Android Mobile**
 
+[![Website](https://img.shields.io/badge/Website-omnidrive--pool.vercel.app-B9FF66?style=flat&logo=vercel&logoColor=191A23)](https://omnidrive-pool.vercel.app)
 [![CI](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/ci.yml/badge.svg)](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/ci.yml)
 [![Release](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/release.yml/badge.svg)](https://github.com/Ayush8512/mydrivesystem-/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js 24](https://img.shields.io/badge/Node.js-24+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Electron](https://img.shields.io/badge/Desktop-Windows%20%7C%20Electron-47848F?logo=electron&logoColor=white)](https://github.com/Ayush8512/mydrivesystem-/releases)
+[![Electron](https://img.shields.io/badge/Desktop-Windows%20%7C%20Electron-47848F?logo=electron&logoColor=white)](https://github.com/Ayush8512/mydrivesystem-/releases/latest)
+[![Android](https://img.shields.io/badge/Mobile-Android%20%7C%20Flutter-02569B?logo=flutter&logoColor=white)](https://github.com/Ayush8512/mydrivesystem-/releases/latest)
 
-[Download Windows Installer](https://github.com/Ayush8512/mydrivesystem-/releases/latest) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Backup & Recovery](#backup--uninstall-safety) · [Cloud Deploy](#cloud-deployment-free-tier)
+[Live Website (Vercel)](https://omnidrive-pool.vercel.app) · [Download Windows & Android](https://github.com/Ayush8512/mydrivesystem-/releases/latest) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Backup & Recovery](#backup--uninstall-safety) · [Cloud Deploy](#cloud-deployment-free-tier)
 
 </div>
 
@@ -70,10 +72,10 @@
 
 ## Quick Start
 
-### Option 1: Windows Desktop Installer (`.exe`)
-1. Download the latest `UniDrive.Setup.x.x.x.exe` from [GitHub Releases](https://github.com/Ayush8512/mydrivesystem-/releases/latest).
-2. Run the installer *(free code signing for open-source Windows builds uses [SignPath Foundation](https://signpath.org/) — until signing is active, click **More info → Run anyway** if SmartScreen prompts)*.
-3. Launch **UniDrive** from the Start Menu or Desktop shortcut and create your Workspace Admin account.
+### Option 1: Official Website / Prebuilt Installers (`.exe` & `.apk`)
+- **Website:** Visit [omnidrive-pool.vercel.app](https://omnidrive-pool.vercel.app) for one-click downloads of both Windows Desktop and Android Mobile.
+- **Windows Desktop:** Download `UniDrive.Setup.x.x.x.exe` (or `.appx`) from [GitHub Releases](https://github.com/Ayush8512/mydrivesystem-/releases/latest) *(free code signing for open-source Windows builds uses [SignPath Foundation](https://signpath.org/) — until signing is active, click **More info → Run anyway** if SmartScreen prompts)*.
+- **Android Mobile:** Download `OmniDrive-Mobile.apk` from [GitHub Releases](https://github.com/Ayush8512/mydrivesystem-/releases/latest) — works standalone directly with Telegram channels and syncs automatically with your Desktop pool.
 
 ### Option 2: Run from Source (Windows / macOS / Linux)
 Requires **Node.js 24+**.

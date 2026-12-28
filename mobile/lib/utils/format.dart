@@ -49,7 +49,10 @@ String previewKind(String mimeType, String name) {
       lower.endsWith('.png') ||
       lower.endsWith('.webp') ||
       lower.endsWith('.gif') ||
-      lower.endsWith('.heic')) {
+      lower.endsWith('.heic') ||
+      lower.endsWith('.heif') ||
+      lower.endsWith('.avif') ||
+      lower.endsWith('.bmp')) {
     return 'image';
   }
   if (mimeType == 'application/pdf' || lower.endsWith('.pdf')) return 'pdf';
@@ -57,7 +60,10 @@ String previewKind(String mimeType, String name) {
       lower.endsWith('.mp4') ||
       lower.endsWith('.mkv') ||
       lower.endsWith('.mov') ||
-      lower.endsWith('.webm')) {
+      lower.endsWith('.webm') ||
+      lower.endsWith('.m4v') ||
+      lower.endsWith('.avi') ||
+      lower.endsWith('.3gp')) {
     return 'video';
   }
   if (mimeType.startsWith('audio/')) return 'audio';

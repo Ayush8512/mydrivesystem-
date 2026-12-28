@@ -514,6 +514,8 @@ class UniDriveApi {
     await _requestJson('DELETE', '/api/accounts/$id${force ? '?force=true' : ''}');
   }
 
+  int get thumbRevision => isStandalone ? standalone.thumbRevision : 0;
+
   Uint8List? cachedThumbnailSync(String fileId) =>
       isStandalone ? standalone.cachedThumbnailSync(fileId) : null;
 

@@ -976,7 +976,13 @@ export function createDriveRouter(db, uploadQueue = null) {
         [req.params.id, req.user.id]
       );
       if (!row) return res.status(404).json({ error: 'File not found' });
-      if (!isImageRow(row)) return res.status(404).json({ error: 'No thumbnail for this file type' });
+      const isImg = isImageRow(row);
+      const isVid =
+        String(row.mime_type || '').startsWith('video/') ||
+        /\.(mp4|mkv|mov|webm|m4v|avi|3gp)$/i.test(row.name || '');
+      if (!isImg && !(row.account_provider === 'telegram' && isVid)) {
+        return res.status(404).json({ error: 'No thumbnail for this file type' });
+      }
 
       const thumbPath = path.join(THUMBS_DIR, path.basename(row.id));
       if (fs.existsSync(thumbPath)) {
@@ -1001,7 +1007,12 @@ export function createDriveRouter(db, uploadQueue = null) {
             let contentType = row.mime_type?.startsWith('image/') ? row.mime_type : 'image/jpeg';
 
             if (account.provider === 'telegram') {
-              const tgThumb = await getTelegramThumbnailBuffer(db, account, row.remote_file_id);
+              const tgThumb = await getTelegramThumbnailBuffer(
+                db,
+                account,
+                row.remote_file_id,
+                isImg ? 15 * 1024 * 1024 : 0
+              );
               if (tgThumb) {
                 buf = tgThumb.buffer;
                 if (tgThumb.contentType) contentType = tgThumb.contentType;

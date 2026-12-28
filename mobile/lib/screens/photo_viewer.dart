@@ -17,6 +17,7 @@ class PoolFileImage extends StatefulWidget {
   final bool isPreview;
   final BoxFit fit;
   final int? decodeWidth;
+  final int revision;
   final Widget fallback;
 
   const PoolFileImage({
@@ -26,6 +27,7 @@ class PoolFileImage extends StatefulWidget {
     this.isPreview = false,
     required this.fit,
     this.decodeWidth = 400,
+    this.revision = 0,
     required this.fallback,
   });
 
@@ -48,7 +50,8 @@ class _PoolFileImageState extends State<PoolFileImage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.file.id != widget.file.id ||
         oldWidget.isPreview != widget.isPreview ||
-        oldWidget.api.isStandalone != widget.api.isStandalone) {
+        oldWidget.api.isStandalone != widget.api.isStandalone ||
+        (oldWidget.revision != widget.revision && _syncBytes == null && widget.api.cachedThumbnailSync(widget.file.id) == null)) {
       _initSource();
     }
   }

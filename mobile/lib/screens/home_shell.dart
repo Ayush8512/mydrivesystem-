@@ -85,12 +85,14 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _runQuietCloudSync() async {
     if (!widget.api.isStandalone || !widget.api.standalone.isAuthorized) return;
     if (mounted) setState(() => _syncing = true);
+    final prevRev = widget.api.thumbRevision;
     try {
       final res = await widget.api.syncCatalog(pushSnapshot: false, quick: true);
       final recF = (res['recoveredFiles'] as num?)?.toInt() ?? 0;
       final recD = (res['recoveredFolders'] as num?)?.toInt() ?? 0;
       final remF = (res['removedFiles'] as num?)?.toInt() ?? 0;
-      if (mounted && (recF > 0 || recD > 0 || remF > 0 || _items.files.isEmpty)) {
+      final revChanged = widget.api.thumbRevision != prevRev;
+      if (mounted && (recF > 0 || recD > 0 || remF > 0 || revChanged || _items.files.isEmpty)) {
         await Future.wait([_refreshOverview(), _refreshItems()]);
       }
     } catch (_) {
@@ -1326,6 +1328,7 @@ class _HomeShellState extends State<HomeShell> {
                                 api: widget.api,
                                 file: file,
                                 decodeWidth: _photoCols >= 4 ? 260 : 360,
+                                revision: widget.api.thumbRevision,
                                 fit: BoxFit.cover,
                                 fallback: Container(
                                   color: cs.surfaceContainerHighest,
@@ -1585,6 +1588,7 @@ class _HomeShellState extends State<HomeShell> {
                                           api: widget.api,
                                           file: file,
                                           decodeWidth: 420,
+                                          revision: widget.api.thumbRevision,
                                           fit: BoxFit.cover,
                                           fallback: Container(
                                             color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
@@ -1706,6 +1710,7 @@ class _HomeShellState extends State<HomeShell> {
                                     api: widget.api,
                                     file: file,
                                     decodeWidth: 160,
+                                    revision: widget.api.thumbRevision,
                                     fit: BoxFit.cover,
                                     fallback: Icon(
                                       kind == 'video' ? Icons.videocam_rounded : Icons.image_outlined,

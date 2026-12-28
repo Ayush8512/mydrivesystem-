@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import '../utils/format.dart';
+import '../utils/media_thumb.dart';
 
 String formatTelegramCaption(String fileName, [String folderPath = '']) {
   final cleanFolder = folderPath
@@ -88,14 +90,42 @@ class StandaloneTelegramPool {
   String? _cachedThumbDirPath;
   int _activeThumbDownloads = 0;
   final List<Completer<void>> _thumbWaiters = [];
+  int _thumbRevision = 0;
   bool _queuePaused = false;
   bool _pumping = false;
   final Set<String> _pausedIds = {};
   final Set<String> _cancelledIds = {};
   int _rateLimitUntilMs = 0;
 
+  int get thumbRevision => _thumbRevision;
   Uint8List? cachedThumbnailSync(String fileId) => _memThumbs[fileId];
   Uint8List? cachedPreviewSync(String fileId) => _memPreviews[fileId] ?? _memThumbs[fileId];
+
+  Future<void> _cacheThumbBytes(String fileId, Uint8List bytes) async {
+    if (bytes.isEmpty) return;
+    _putMemThumb(fileId, bytes);
+    try {
+      final tDir = await _thumbDir();
+      final cacheFile = File('${tDir.path}${Platform.pathSeparator}$fileId.jpg');
+      await cacheFile.writeAsBytes(bytes);
+    } catch (_) {}
+  }
+
+  Uint8List? _extractInlineThumbBytes(List<tg.PhotoSize>? sizes) {
+    if (sizes == null || sizes.isEmpty) return null;
+    for (final s in sizes.reversed) {
+      if (s is tg.PhotoCachedSize && s.bytes.isNotEmpty) {
+        return s.bytes;
+      }
+    }
+    for (final s in sizes.reversed) {
+      if (s is tg.PhotoStrippedSize && s.bytes.isNotEmpty) {
+        final inflated = tg.inflateStrippedThumb(s.bytes);
+        if (inflated.isNotEmpty) return inflated;
+      }
+    }
+    return null;
+  }
 
   void _putMemThumb(String fileId, Uint8List bytes) {
     _memThumbs.remove(fileId);
@@ -860,17 +890,19 @@ class StandaloneTelegramPool {
                   ? await _ensureNestedFolderPath(parsed.folderPath!)
                   : channelToFolderId[peerId];
 
+              final bestThumb = _bestThumbSize(doc.thumbs);
               final tgMeta = {
                 'kind': 'doc',
                 'id': doc.id,
                 'accessHash': doc.accessHash,
                 'fileReference': base64Encode(doc.fileReference),
                 'dcId': doc.dcId,
-                'thumbSize': _bestThumbSize(doc.thumbs),
+                'thumbSize': bestThumb,
                 'previewSize': _fullPreviewSize(doc.thumbs),
                 'peerId': peerId,
                 'msgId': m.id,
               };
+              final inlineBytes = bestThumb.isEmpty ? _extractInlineThumbBytes(doc.thumbs) : null;
               if (!knownRemoteIds.contains(remoteId)) {
                 final id = 'fil-${_newId()}';
                 final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
@@ -890,12 +922,16 @@ class StandaloneTelegramPool {
                   'updated_at': ts,
                   'tg': tgMeta,
                 };
+                if (inlineBytes != null) unawaited(_cacheThumbBytes(id, inlineBytes));
                 knownRemoteIds.add(remoteId);
                 recoveredFiles++;
                 newInPage++;
               } else {
                 final existing = _files.values.firstWhere((f) => f['remote_file_id'] == remoteId);
                 existing['tg'] = tgMeta;
+                if (inlineBytes != null) {
+                  unawaited(_cacheThumbBytes(existing['id'].toString(), inlineBytes));
+                }
               }
             } else if (media is tg.MessageMediaPhoto && media.photo is tg.PhotoObj) {
               final photo = media.photo as tg.PhotoObj;
@@ -905,17 +941,19 @@ class StandaloneTelegramPool {
               String? folderId = parsed.folderPath != null && parsed.folderPath!.isNotEmpty
                   ? await _ensureNestedFolderPath(parsed.folderPath!)
                   : channelToFolderId[peerId];
+              final bestThumb = _bestThumbSize(photo.sizes);
               final tgMeta = {
                 'kind': 'photo',
                 'id': photo.id,
                 'accessHash': photo.accessHash,
                 'fileReference': base64Encode(photo.fileReference),
                 'dcId': photo.dcId,
-                'thumbSize': _bestThumbSize(photo.sizes),
+                'thumbSize': bestThumb,
                 'previewSize': _fullPreviewSize(photo.sizes),
                 'peerId': peerId,
                 'msgId': m.id,
               };
+              final inlineBytes = bestThumb.isEmpty ? _extractInlineThumbBytes(photo.sizes) : null;
               if (!knownRemoteIds.contains(remoteId)) {
                 final id = 'fil-${_newId()}';
                 final ts = DateTime.fromMillisecondsSinceEpoch(m.date * 1000).toIso8601String();
@@ -935,12 +973,16 @@ class StandaloneTelegramPool {
                   'updated_at': ts,
                   'tg': tgMeta,
                 };
+                if (inlineBytes != null) unawaited(_cacheThumbBytes(id, inlineBytes));
                 knownRemoteIds.add(remoteId);
                 recoveredFiles++;
                 newInPage++;
               } else {
                 final existing = _files.values.firstWhere((f) => f['remote_file_id'] == remoteId);
                 existing['tg'] = tgMeta;
+                if (inlineBytes != null) {
+                  unawaited(_cacheThumbBytes(existing['id'].toString(), inlineBytes));
+                }
               }
             }
           }
@@ -1029,6 +1071,7 @@ class StandaloneTelegramPool {
     if (pushSnapshot) {
       await _pushSnapshotToTelegram(client);
     }
+    _thumbRevision++;
     await _saveCatalog();
     await _savePrefs();
 
@@ -1350,6 +1393,119 @@ class StandaloneTelegramPool {
     return fut;
   }
 
+  Future<Map<String, dynamic>?> _refreshFileMeta(
+    tg.MtpClient client,
+    String fileId,
+    Map<String, dynamic> raw,
+  ) async {
+    final rid = raw['remote_file_id']?.toString() ?? '';
+    final sep = rid.lastIndexOf(':');
+    if (sep <= 0) return raw['tg'] as Map<String, dynamic>?;
+    final peerId = rid.substring(0, sep);
+    final msgId = int.tryParse(rid.substring(sep + 1)) ?? 0;
+    if (msgId <= 0) return raw['tg'] as Map<String, dynamic>?;
+
+    if (!_channelCache.containsKey(peerId)) {
+      await _loadUniDriveChannels(client);
+    }
+    final ch = _channelCache[peerId];
+    if (ch == null) return raw['tg'] as Map<String, dynamic>?;
+
+    final res = await client.invoke(
+      tg.ChannelsGetMessagesRequest(
+        channel: tg.InputChannelObj(
+          channelId: ch.id,
+          accessHash: ch.accessHash ?? 0,
+        ),
+        id: [tg.InputMessageID(id: msgId)],
+      ),
+    );
+    final msgs = switch (res) {
+      tg.MessagesMessagesObj(:final messages) => messages,
+      tg.MessagesMessagesSlice(:final messages) => messages,
+      tg.MessagesChannelMessages(:final messages) => messages,
+      _ => <tg.Message>[],
+    };
+    for (final m in msgs) {
+      if (m is! tg.MessageObj || m.id != msgId) continue;
+      final media = m.media;
+      if (media is tg.MessageMediaDocument && media.document is tg.DocumentObj) {
+        final doc = media.document as tg.DocumentObj;
+        final bestThumb = _bestThumbSize(doc.thumbs);
+        final tgMeta = <String, dynamic>{
+          'kind': 'doc',
+          'id': doc.id,
+          'accessHash': doc.accessHash,
+          'fileReference': base64Encode(doc.fileReference),
+          'dcId': doc.dcId,
+          'thumbSize': bestThumb,
+          'previewSize': _fullPreviewSize(doc.thumbs),
+          'peerId': peerId,
+          'msgId': m.id,
+        };
+        raw['tg'] = tgMeta;
+        if (bestThumb.isEmpty) {
+          final inlineBytes = _extractInlineThumbBytes(doc.thumbs);
+          if (inlineBytes != null) unawaited(_cacheThumbBytes(fileId, inlineBytes));
+        }
+        unawaited(_saveCatalog());
+        return tgMeta;
+      }
+      if (media is tg.MessageMediaPhoto && media.photo is tg.PhotoObj) {
+        final photo = media.photo as tg.PhotoObj;
+        final bestThumb = _bestThumbSize(photo.sizes);
+        final tgMeta = <String, dynamic>{
+          'kind': 'photo',
+          'id': photo.id,
+          'accessHash': photo.accessHash,
+          'fileReference': base64Encode(photo.fileReference),
+          'dcId': photo.dcId,
+          'thumbSize': bestThumb,
+          'previewSize': _fullPreviewSize(photo.sizes),
+          'peerId': peerId,
+          'msgId': m.id,
+        };
+        raw['tg'] = tgMeta;
+        if (bestThumb.isEmpty) {
+          final inlineBytes = _extractInlineThumbBytes(photo.sizes);
+          if (inlineBytes != null) unawaited(_cacheThumbBytes(fileId, inlineBytes));
+        }
+        unawaited(_saveCatalog());
+        return tgMeta;
+      }
+    }
+    return raw['tg'] as Map<String, dynamic>?;
+  }
+
+  tg.FileReferenceRefresher _buildRefresher(
+    tg.MtpClient client,
+    String fileId,
+    Map<String, dynamic> raw, {
+    required bool isPhoto,
+    required String thumbSize,
+  }) {
+    return (tg.InputFileLocation stale) async {
+      final fresh = await _refreshFileMeta(client, fileId, raw);
+      if (fresh == null) return stale;
+      final freshId = (fresh['id'] as num).toInt();
+      final freshHash = (fresh['accessHash'] as num).toInt();
+      final freshRef = base64Decode(fresh['fileReference'].toString());
+      return (fresh['kind'] == 'photo' || isPhoto)
+          ? tg.InputPhotoFileLocation(
+              id: freshId,
+              accessHash: freshHash,
+              fileReference: freshRef,
+              thumbSize: thumbSize,
+            )
+          : tg.InputDocumentFileLocation(
+              id: freshId,
+              accessHash: freshHash,
+              fileReference: freshRef,
+              thumbSize: thumbSize,
+            );
+    };
+  }
+
   Future<Uint8List?> _fetchThumbnailImpl(DriveFile file) async {
     final tDir = await _thumbDir();
     final cacheFile = File('${tDir.path}${Platform.pathSeparator}${file.id}.jpg');
@@ -1361,36 +1517,141 @@ class StandaloneTelegramPool {
       }
     }
     final raw = _files[file.id];
-    final meta = raw?['tg'];
-    if (meta is! Map<String, dynamic>) return null;
+    if (raw == null) return null;
+
     return _withThumbGate(() async {
+      final memNow = _memThumbs[file.id];
+      if (memNow != null && memNow.isNotEmpty) return memNow;
+      if (cacheFile.existsSync()) {
+        final diskBytes = await cacheFile.readAsBytes();
+        if (diskBytes.isNotEmpty) {
+          _putMemThumb(file.id, diskBytes);
+          return diskBytes;
+        }
+      }
+
       try {
         final client = await _ensureClient();
+        var meta = raw['tg'];
+        if (meta is! Map<String, dynamic>) {
+          meta = await _refreshFileMeta(client, file.id, raw);
+        }
+        if (meta is! Map<String, dynamic>) return null;
+
+        final memAfterMeta = _memThumbs[file.id];
+        if (memAfterMeta != null && memAfterMeta.isNotEmpty) return memAfterMeta;
+
         final docId = (meta['id'] as num).toInt();
         final accessHash = (meta['accessHash'] as num).toInt();
         final fileRef = base64Decode(meta['fileReference'].toString());
         final dcId = (meta['dcId'] as num).toInt();
         final thumbSize = meta['thumbSize']?.toString() ?? '';
-        if (thumbSize.isEmpty) return null;
+        final isPhoto = meta['kind'] == 'photo';
 
-        final tg.InputFileLocation loc = meta['kind'] == 'photo'
-            ? tg.InputPhotoFileLocation(
-                id: docId,
-                accessHash: accessHash,
-                fileReference: fileRef,
-                thumbSize: thumbSize,
-              )
-            : tg.InputDocumentFileLocation(
-                id: docId,
-                accessHash: accessHash,
-                fileReference: fileRef,
-                thumbSize: thumbSize,
-              );
-        final bytes = await client.downloadFile(loc, dcId: dcId);
-        if (bytes.isNotEmpty) {
-          _putMemThumb(file.id, bytes);
-          unawaited(cacheFile.writeAsBytes(bytes).catchError((_) => cacheFile));
-          return bytes;
+        // 1. Fast path: Telegram-provided thumbnail size ('m', 'x', 's', etc.)
+        if (thumbSize.isNotEmpty) {
+          final tg.InputFileLocation loc = isPhoto
+              ? tg.InputPhotoFileLocation(
+                  id: docId,
+                  accessHash: accessHash,
+                  fileReference: fileRef,
+                  thumbSize: thumbSize,
+                )
+              : tg.InputDocumentFileLocation(
+                  id: docId,
+                  accessHash: accessHash,
+                  fileReference: fileRef,
+                  thumbSize: thumbSize,
+                );
+          final bytes = await client.downloadFile(
+            loc,
+            dcId: dcId,
+            refreshLocation: _buildRefresher(
+              client,
+              file.id,
+              raw,
+              isPhoto: isPhoto,
+              thumbSize: thumbSize,
+            ),
+          );
+          if (bytes.isNotEmpty) {
+            await _cacheThumbBytes(file.id, bytes);
+            return bytes;
+          }
+        }
+
+        final kind = previewKind(file.mimeType, file.name);
+
+        // 2. Image document fallback (Desktop/raw document uploads without doc.thumbs)
+        if (kind == 'image' && file.size <= 15 * 1024 * 1024) {
+          final tg.InputFileLocation fullLoc = isPhoto
+              ? tg.InputPhotoFileLocation(
+                  id: docId,
+                  accessHash: accessHash,
+                  fileReference: fileRef,
+                  thumbSize: meta['previewSize']?.toString() ?? '',
+                )
+              : tg.InputDocumentFileLocation(
+                  id: docId,
+                  accessHash: accessHash,
+                  fileReference: fileRef,
+                  thumbSize: '',
+                );
+          final rawBytes = await client.downloadFile(
+            fullLoc,
+            dcId: dcId,
+            size: file.size,
+            refreshLocation: _buildRefresher(
+              client,
+              file.id,
+              raw,
+              isPhoto: isPhoto,
+              thumbSize: isPhoto ? (meta['previewSize']?.toString() ?? '') : '',
+            ),
+          );
+          if (rawBytes.isNotEmpty) {
+            final compact = await MediaThumb.imageThumbBytes(rawBytes, maxWidth: 400);
+            final chosen = (compact != null && compact.isNotEmpty) ? compact : rawBytes;
+            await _cacheThumbBytes(file.id, chosen);
+            return chosen;
+          }
+        }
+
+        // 3. Video fallback (for clips <= 25 MB uploaded without Telegram thumbs)
+        if (kind == 'video' && file.size > 0 && file.size <= 25 * 1024 * 1024) {
+          final tmpDir = await getTemporaryDirectory();
+          final ext = file.name.contains('.') ? file.name.substring(file.name.lastIndexOf('.')) : '.mp4';
+          final tmpFile = File('${tmpDir.path}${Platform.pathSeparator}thumb_src_${file.id}$ext');
+          try {
+            final loc = tg.InputDocumentFileLocation(
+              id: docId,
+              accessHash: accessHash,
+              fileReference: fileRef,
+              thumbSize: '',
+            );
+            await client.downloadToFile(
+              loc,
+              tmpFile.path,
+              dcId: dcId,
+              size: file.size,
+              refreshLocation: _buildRefresher(
+                client,
+                file.id,
+                raw,
+                isPhoto: false,
+                thumbSize: '',
+              ),
+            );
+            final vidThumb = await MediaThumb.videoThumb(tmpFile.path, maxWidth: 400);
+            if (vidThumb != null && vidThumb.isNotEmpty) {
+              await _cacheThumbBytes(file.id, vidThumb);
+              return vidThumb;
+            }
+          } finally {
+            if (tmpFile.existsSync()) {
+              await tmpFile.delete().catchError((_) => tmpFile);
+            }
+          }
         }
       } catch (_) {}
       return null;
@@ -1411,16 +1672,22 @@ class StandaloneTelegramPool {
 
   Future<Uint8List?> _fetchPreviewImpl(DriveFile file) async {
     final raw = _files[file.id];
-    final meta = raw?['tg'];
-    if (meta is! Map<String, dynamic>) return fetchThumbnailBytes(file);
+    if (raw == null) return fetchThumbnailBytes(file);
     try {
       final client = await _ensureClient();
+      var meta = raw['tg'];
+      if (meta is! Map<String, dynamic>) {
+        meta = await _refreshFileMeta(client, file.id, raw);
+      }
+      if (meta is! Map<String, dynamic>) return await fetchThumbnailBytes(file);
+
       final docId = (meta['id'] as num).toInt();
       final accessHash = (meta['accessHash'] as num).toInt();
       final fileRef = base64Decode(meta['fileReference'].toString());
       final dcId = (meta['dcId'] as num).toInt();
       final previewSize = meta['previewSize']?.toString() ?? meta['thumbSize']?.toString() ?? '';
-      final tg.InputFileLocation loc = meta['kind'] == 'photo'
+      final isPhoto = meta['kind'] == 'photo';
+      final tg.InputFileLocation loc = isPhoto
           ? tg.InputPhotoFileLocation(
               id: docId,
               accessHash: accessHash,
@@ -1433,7 +1700,18 @@ class StandaloneTelegramPool {
               fileReference: fileRef,
               thumbSize: '',
             );
-      final bytes = await client.downloadFile(loc, dcId: dcId, size: file.size);
+      final bytes = await client.downloadFile(
+        loc,
+        dcId: dcId,
+        size: file.size,
+        refreshLocation: _buildRefresher(
+          client,
+          file.id,
+          raw,
+          isPhoto: isPhoto,
+          thumbSize: isPhoto ? previewSize : '',
+        ),
+      );
       if (bytes.isNotEmpty) {
         _putMemPreview(file.id, bytes);
         return bytes;
@@ -1799,11 +2077,34 @@ class StandaloneTelegramPool {
             continue;
           }
 
+          final mime = _guessMimeType(fileName);
+          final kind = previewKind(mime, fileName);
+          Uint8List? localThumbBytes;
+          tg.InputFile? uploadedThumb;
+          if (kind == 'image' || kind == 'video') {
+            try {
+              localThumbBytes = kind == 'video'
+                  ? await MediaThumb.videoThumb(file.path, maxWidth: 400)
+                  : await MediaThumb.imageThumb(file.path, maxWidth: 400);
+              if (localThumbBytes != null && localThumbBytes.isNotEmpty) {
+                final tmpDir = await getTemporaryDirectory();
+                final tFile = File('${tmpDir.path}${Platform.pathSeparator}up_thumb_$id.jpg');
+                await tFile.writeAsBytes(localThumbBytes);
+                try {
+                  uploadedThumb = await client.uploadFile(tFile, fileName: 'thumb.jpg');
+                } finally {
+                  if (tFile.existsSync()) await tFile.delete().catchError((_) => tFile);
+                }
+              }
+            } catch (_) {}
+          }
+
           final sendRes = await client.sendMedia(
             peer: peer,
             media: tg.InputMediaUploadedDocument(
               file: uploadedInput,
-              mimeType: _guessMimeType(fileName),
+              thumb: uploadedThumb,
+              mimeType: mime,
               attributes: [tg.DocumentAttributeFilename(fileName: fileName)],
             ),
             message: caption,
@@ -1840,7 +2141,6 @@ class StandaloneTelegramPool {
           final nowIso = DateTime.now().toIso8601String();
           final fileId = 'fil-${_newId()}';
           final size = await file.length();
-          final mime = _guessMimeType(fileName);
           _files[fileId] = {
             'id': fileId,
             'folder_id': folderId,
@@ -1857,14 +2157,13 @@ class StandaloneTelegramPool {
             'updated_at': nowIso,
             'tg': ?tgMeta,
           };
-          if (mime.startsWith('image/') && size <= 8 * 1024 * 1024) {
+          if (localThumbBytes != null && localThumbBytes.isNotEmpty) {
+            await _cacheThumbBytes(fileId, localThumbBytes);
+          } else if (mime.startsWith('image/') && size <= 8 * 1024 * 1024) {
             try {
               final imgBytes = await file.readAsBytes();
               if (imgBytes.isNotEmpty) {
-                _putMemThumb(fileId, imgBytes);
-                final tDir = await _thumbDir();
-                final thumbFile = File('${tDir.path}${Platform.pathSeparator}$fileId.jpg');
-                unawaited(thumbFile.writeAsBytes(imgBytes).catchError((_) => thumbFile));
+                await _cacheThumbBytes(fileId, imgBytes);
               }
             } catch (_) {}
           }
@@ -1921,8 +2220,13 @@ class StandaloneTelegramPool {
     if (lower.endsWith('.png')) return 'image/png';
     if (lower.endsWith('.webp')) return 'image/webp';
     if (lower.endsWith('.gif')) return 'image/gif';
-    if (lower.endsWith('.mp4')) return 'video/mp4';
+    if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
+    if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+    if (lower.endsWith('.mov')) return 'video/quicktime';
+    if (lower.endsWith('.webm')) return 'video/webm';
+    if (lower.endsWith('.avi')) return 'video/x-msvideo';
     if (lower.endsWith('.mkv')) return 'video/x-matroska';
+    if (lower.endsWith('.3gp')) return 'video/3gpp';
     if (lower.endsWith('.pdf')) return 'application/pdf';
     if (lower.endsWith('.zip')) return 'application/zip';
     return 'application/octet-stream';

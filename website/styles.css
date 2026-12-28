@@ -1,10 +1,10 @@
 :root {
-  --bg: #ffb6c1;
-  --dark: #191a23;
-  --lime: #ff1493;
-  --gray: #ffe4eb;
-  --text: #191a23;
-  --muted: #3d1d2d;
+  --bg: #fff5f8;
+  --dark: #1d111c;
+  --lime: #ff2e88;
+  --gray: #ffe4ee;
+  --text: #1d111c;
+  --muted: #5a3852;
   --radius-lg: 36px;
   --radius-md: 24px;
   --shadow: 0 5px 0 var(--dark);
@@ -35,7 +35,7 @@ a {
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9em;
-  background: rgba(255, 20, 147, 0.16);
+  background: rgba(255, 46, 136, 0.12);
   padding: 2px 6px;
   border-radius: 6px;
 }
@@ -51,9 +51,9 @@ code {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(255, 182, 193, 0.92);
+  background: rgba(255, 245, 248, 0.92);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid rgba(25, 26, 35, 0.12);
+  border-bottom: 1px solid rgba(29, 17, 28, 0.08);
 }
 
 .nav-bar {
@@ -686,7 +686,7 @@ code {
 }
 
 .footer-box {
-  background: #292a32;
+  background: #2d1b2b;
   padding: 24px 28px;
   border-radius: 18px;
 }
